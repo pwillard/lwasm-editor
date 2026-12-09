@@ -1265,6 +1265,9 @@ impl EditorApp {
                 .color(warn_color(dark)),
             );
         }
+        if let Some(text) = &info.missing_operand {
+            ui.label(RichText::new(text).color(error_color(dark)));
+        }
         match info.help {
             LineHelp::Layout => {
                 ui.horizontal_wrapped(|ui| {

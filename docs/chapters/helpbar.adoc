@@ -38,6 +38,16 @@ the number formats and the local label rule. A word in the opcode field that
 is neither an instruction nor a directive is pointed out as a macro call, or
 a typo.
 
+=== Warnings
+
+Two mistakes are shown in red above the help, before you assemble:
+
+* An instruction with no operand when it needs one, such as `DIVQ` on its
+  own. The warning lists what the operand may be: `DIVQ needs an operand:
+  #value, an address or indexed`. lwasm reports this line as "Bad operand".
+* An instruction or directive written in column 1, where lwasm reads it as
+  a label.
+
 NOTE: The opcodes, sizes and cycles in the help bar were measured by
 assembling every instruction in every mode with lwasm itself, so they agree
 with lwasm. The descriptions and flag effects are from Darren Atkinson's

@@ -638,6 +638,45 @@ pub struct LineInfo {
     /// An instruction or directive written in column 1, where lwasm reads
     /// it as a label.
     pub column1_keyword: Option<String>,
+    /// An instruction that needs an operand has none: what it takes.
+    pub missing_operand: Option<String>,
+}
+
+/// What an instruction's operand may be, for "needs an operand" help:
+/// "#value, an address or indexed (n,X ...)".
+pub fn operand_kinds(instruction: &Instruction) -> String {
+    let mut kinds: Vec<&str> = Vec::new();
+    for form in instruction.forms {
+        let kind = match form.mode {
+            Mode::Inherent => continue,
+            Mode::Immediate => "#value",
+            Mode::Direct | Mode::Extended => "an address",
+            Mode::Indexed => "indexed (n,X  ,X+  [n,Y] ...)",
+            Mode::Relative => "a label to branch to",
+            Mode::Registers => "two registers (r0,r1)",
+            Mode::Stack => "a register list (A,B,X ...)",
+            Mode::MemDirect | Mode::MemExtended | Mode::MemIndexed => "#value, then an address",
+            Mode::Bit => "register,bit,bit,address",
+            Mode::TfmPlusPlus | Mode::TfmMinusMinus | Mode::TfmPlusNone | Mode::TfmNonePlus => {
+                "two registers (X+,Y+ ...)"
+            }
+        };
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    match kinds.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+    }
+}
+
+/// The instruction cannot be written without an operand.
+pub fn needs_operand(instruction: &Instruction) -> bool {
+    !instruction.inherent
+        && !instruction.forms.is_empty()
+        && instruction.forms.iter().all(|f| f.mode != Mode::Inherent)
 }
 
 pub fn line_info(line: &str) -> LineInfo {
@@ -677,9 +716,22 @@ pub fn line_info(line: &str) -> LineInfo {
             }
         }
     };
+    let missing_operand = match &help {
+        LineHelp::Instruction(i)
+            if needs_operand(i) && f.operand(line).is_none_or(|o| o.trim().is_empty()) =>
+        {
+            Some(format!(
+                "{} needs an operand: {}.",
+                i.name,
+                operand_kinds(i)
+            ))
+        }
+        _ => None,
+    };
     LineInfo {
         help,
         column1_keyword,
+        missing_operand,
     }
 }
 
@@ -714,6 +766,22 @@ pub fn pragma_cpu(text: &str) -> Option<Cpu> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_instruction_and_directive_is_found() {
+        let missing: Vec<&str> = INSTRUCTIONS
+            .iter()
+            .map(|i| i.name)
+            .filter(|n| instruction(n).map(|i| i.name) != Some(*n))
+            .collect();
+        assert!(missing.is_empty(), "instructions not found: {missing:?}");
+        let missing: Vec<&str> = DIRECTIVES
+            .iter()
+            .flat_map(|d| d.names.iter().copied())
+            .filter(|n| directive(n).is_none())
+            .collect();
+        assert!(missing.is_empty(), "directives not found: {missing:?}");
+    }
+
     use super::*;
 
     #[test]
@@ -761,6 +829,20 @@ mod tests {
         assert_eq!(line_info("* hi").help, LineHelp::Layout);
         assert_eq!(line_info("RTS").column1_keyword.as_deref(), Some("RTS"));
         assert_eq!(line_info("loop RTS").column1_keyword, None);
+        let missing = |l: &str| line_info(l).missing_operand;
+        assert_eq!(
+            missing("\tdivq\t").as_deref(),
+            Some("DIVQ needs an operand: #value, an address or indexed (n,X  ,X+  [n,Y] ...).")
+        );
+        assert_eq!(
+            missing("\tBNE").as_deref(),
+            Some("BNE needs an operand: a label to branch to.")
+        );
+        assert!(missing("\tPSHS").is_some());
+        assert_eq!(missing("\tDIVQ\t#10"), None);
+        assert_eq!(missing("\tRTS"), None);
+        assert_eq!(missing("\tNOP\t; comment"), None);
+        assert_eq!(missing("start"), None);
         match line_info("\tPRAGMA\t6309,nolist").help {
             LineHelp::Pragmas(p) => {
                 assert_eq!(p.len(), 2);
