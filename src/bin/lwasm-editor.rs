@@ -22,6 +22,9 @@ fn main() -> eframe::Result {
     if env::args().any(|arg| arg == "--self-test") {
         return run_self_test();
     }
+    if env::args().nth(1).as_deref() == Some("--doc-shots") {
+        return run_doc_shots();
+    }
     let source_path = env::args().nth(1).map(PathBuf::from);
 
     let options = eframe::NativeOptions {
@@ -623,4 +626,197 @@ fn run_self_test() -> eframe::Result {
     }
     result?;
     if ok { Ok(()) } else { std::process::exit(1) }
+}
+
+// ----- screenshots for the User Guide --------------------------------------------
+
+/// `lwasm-editor --doc-shots <sample.asm> <folder>`: opens the sample, goes
+/// through the screens the User Guide shows and saves one PNG per screen.
+/// docs\makeshots.bat runs it from a neutral folder.
+struct DocShots {
+    app: EditorApp,
+    frame: u32,
+    sample: PathBuf,
+    out: PathBuf,
+    original: String,
+    inject: Vec<egui::Event>,
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+impl DocShots {
+    fn shot(&self, ctx: &egui::Context, name: &str) {
+        let path = self.out.join(format!("{name}.png"));
+        let log = self.log.clone();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+            egui::ScreenshotCallback::new(move |image| {
+                let [w, h] = image.size;
+                let rgba: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
+                let saved = image::RgbaImage::from_raw(w as u32, h as u32, rgba)
+                    .is_some_and(|img| img.save(&path).is_ok());
+                log.lock()
+                    .unwrap()
+                    .push(format!("{} saved={saved}", path.display()));
+            }),
+        ));
+    }
+
+    fn edit(&mut self, from: &str, to: &str) {
+        self.app.source = self.original.replace(from, to);
+        self.app.mark_edited(0.0);
+        self.app.assemble_and_show();
+    }
+
+    fn pointer(&mut self, pos: egui::Pos2) {
+        self.inject = vec![egui::Event::PointerMoved(pos)];
+    }
+
+    fn step(&mut self, ctx: &egui::Context) {
+        match self.frame {
+            3 => {
+                if let Err(e) = self.app.load_source_from(&self.sample) {
+                    self.log.lock().unwrap().push(format!("FAIL load: {e}"));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    return;
+                }
+                self.original = self.app.source.clone();
+                self.app.assemble_and_show();
+                self.app.place_cursor(11, 9);
+            }
+            40 => self.shot(ctx, "main-window"),
+            45 => {
+                self.edit("BRA\tloop@", "BRA\tloop");
+                self.app.place_cursor(14, 9);
+            }
+            80 => self.shot(ctx, "errors"),
+            85 => {
+                self.edit("", "");
+                self.app.tab = ResultTab::Listing;
+                self.app.place_cursor(9, 1);
+            }
+            100 => {
+                if let Some((rect, row)) = self.app.gutter_rows {
+                    self.pointer(egui::pos2(rect.left() + 60.0, rect.top() + row * 3.5));
+                }
+            }
+            170 => self.shot(ctx, "gutter-tooltip"),
+            175 => {
+                self.pointer(egui::pos2(1150.0, 600.0));
+                self.app.place_cursor(17, 9);
+            }
+            210 => self.shot(ctx, "help-directive"),
+            215 => {
+                self.app.place_cursor(13, 9);
+            }
+            250 => self.shot(ctx, "help-instruction"),
+            290 => self.shot(ctx, "listing"),
+            295 => self.app.tab = ResultTab::Symbols,
+            330 => self.shot(ctx, "symbols"),
+            335 => self.app.tab = ResultTab::Memory,
+            370 => self.shot(ctx, "memory"),
+            375 => {
+                self.app.set_format(Format::Srec);
+                let target = self.sample.with_extension("s19");
+                if let Err(e) = self.app.export_to(&target) {
+                    self.log.lock().unwrap().push(format!("FAIL export: {e}"));
+                }
+                self.app.tab = ResultTab::Output;
+            }
+            410 => self.shot(ctx, "lwasm-tab"),
+            415 => self.app.show_options = true,
+            450 => self.shot(ctx, "options"),
+            455 => {
+                self.app.show_options = false;
+                self.app.show_keys = true;
+            }
+            490 => self.shot(ctx, "keys"),
+            495 => {
+                self.app.show_keys = false;
+                self.app.tab = ResultTab::Problems;
+                self.edit("\tORG\t$3F00\n", "\tORG\t$3F00\n\tPRAGMA\t6309\n");
+                self.app.source = self
+                    .app
+                    .source
+                    .replace("\tLDX\t#message", "\tLDW\t#0\t\t6309 only\n\tLDX\t#message");
+                self.app.mark_edited(0.0);
+                self.app.assemble_and_show();
+                self.app.place_cursor(11, 9);
+            }
+            530 => self.shot(ctx, "cpu-6309"),
+            535 => {
+                self.edit("", "");
+                self.app.set_format(Format::Decb);
+                self.app.theme = "light".into();
+                self.app.place_cursor(11, 9);
+            }
+            575 => self.shot(ctx, "light-theme"),
+            585 => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            _ => {}
+        }
+    }
+}
+
+impl eframe::App for DocShots {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.frame += 1;
+        self.step(&ctx);
+        self.app.ui(ui, frame);
+        ctx.request_repaint();
+    }
+
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        raw_input.events.append(&mut self.inject);
+    }
+
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        visuals.panel_fill.to_normalized_gamma_f32()
+    }
+}
+
+fn run_doc_shots() -> eframe::Result {
+    let args: Vec<String> = env::args().collect();
+    let (Some(sample), Some(out)) = (args.get(2), args.get(3)) else {
+        eprintln!("usage: lwasm-editor --doc-shots <sample.asm> <folder>");
+        std::process::exit(2);
+    };
+    let out = PathBuf::from(out);
+    let _ = fs::create_dir_all(&out);
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut app = EditorApp::for_test();
+    app.format = Format::Decb;
+    app.theme = "dark".into();
+    let shots = DocShots {
+        app,
+        frame: 0,
+        sample: PathBuf::from(sample),
+        out,
+        original: String::new(),
+        inject: Vec::new(),
+        log: log.clone(),
+    };
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(APP_NAME)
+            .with_inner_size([1200.0, 740.0])
+            .with_icon(icon()),
+        persist_window: false,
+        ..Default::default()
+    };
+    let result = eframe::run_native(
+        "LWASM Editor screenshots",
+        options,
+        Box::new(|_| Ok(Box::new(shots))),
+    );
+    let lines = log.lock().unwrap().clone();
+    for line in &lines {
+        println!("{line}");
+    }
+    result?;
+    if lines
+        .iter()
+        .any(|l| l.starts_with("FAIL") || l.ends_with("saved=false"))
+    {
+        std::process::exit(1);
+    }
+    Ok(())
 }

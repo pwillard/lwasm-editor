@@ -1,0 +1,44 @@
+== The Help Bar
+
+The help bar under the editor explains the line with the cursor. Switch it
+off with menu:View[Instruction help under the editor].
+
+=== Instructions
+
+image::help-instruction.png[pdfwidth=100%]
+
+On the left: the instruction, what it does, and which condition code flags
+it changes. *This line* gives the clock cycles of the line under the cursor,
+taken from lwasm.
+
+On the right: every addressing mode of the instruction with its operand
+form, opcode, size in bytes, and cycles on the 6809 (`~6809`) and the 6309
+in native mode (`~6309`). The mode the current line uses is marked with `>`
+and highlighted. The column for the CPU you are not using is greyed out.
+
+Sizes and cycles ending in `+` grow with the indexed mode: `,X+` costs more
+than `,X`, and `[n,Y]` more still.
+
+If an instruction is not available on the CPU in use, the help bar says so
+in red: for example `LDW` on the 6809. If it needs a pragma (such as the
+6800 compatibility instructions), the help bar names the pragma.
+
+=== Directives and pragmas
+
+image::help-directive.png[pdfwidth=100%]
+
+On a directive line, the help bar gives what the directive does, its other
+names, and an example. On a `PRAGMA` line it explains each pragma named on
+the line, and points out names lwasm does not know.
+
+=== Everything else
+
+On an empty line or a comment, the help bar shows how a line is laid out,
+the number formats and the local label rule. A word in the opcode field that
+is neither an instruction nor a directive is pointed out as a macro call, or
+a typo.
+
+NOTE: The opcodes, sizes and cycles in the help bar were measured by
+assembling every instruction in every mode with lwasm itself, so they agree
+with lwasm. The descriptions and flag effects are from Darren Atkinson's
+6809/6309 Programmer's Reference.

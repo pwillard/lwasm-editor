@@ -967,8 +967,10 @@ impl EditorApp {
                                 let row = ((pos.y - gutter_response.rect.top()) / row_height)
                                     as usize
                                     + 1;
+                                // At the pointer: the gutter is one tall widget,
+                                // and a normal tooltip goes below all of it.
                                 if let Some(tip) = self.gutter_tooltip(row) {
-                                    gutter_response.on_hover_text(tip);
+                                    gutter_response.on_hover_text_at_pointer(tip);
                                 }
                             }
                             let rows =
@@ -1056,10 +1058,16 @@ impl EditorApp {
                                     .galley
                                     .pos_from_cursor(CCursor::new(end))
                                     .translate(output.galley_pos.to_vec2());
-                                ui.scroll_to_rect(
-                                    rect.expand(row_height * 2.0),
-                                    Some(Align::Center),
+                                // Centre the line vertically, but horizontally
+                                // only scroll as far as needed to show the text
+                                // from the left edge to the cursor, so the gutter
+                                // (address, bytes) stays visible.
+                                let target = egui::Rect::from_x_y_ranges(
+                                    row_left..=rect.right(),
+                                    rect.top() - row_height * 2.0
+                                        ..=rect.bottom() + row_height * 2.0,
                                 );
+                                ui.scroll_to_rect(target, Some(Align::Center));
                             }
                         });
                     });
@@ -1164,7 +1172,8 @@ impl EditorApp {
             }
             LineHelp::Instruction(instruction) => {
                 ui.horizontal_top(|ui| {
-                    let left = (ui.available_width() * 0.42).max(260.0);
+                    // The modes table needs ~440 px; the left part gets the rest.
+                    let left = (ui.available_width() * 0.36).clamp(220.0, 360.0);
                     ui.allocate_ui_with_layout(
                         egui::vec2(left, ui.available_height()),
                         egui::Layout::top_down(Align::Min),
@@ -1240,76 +1249,92 @@ impl EditorApp {
                         },
                     );
                     ui.separator();
-                    egui::Grid::new("help-modes")
-                        .num_columns(6)
-                        .spacing([12.0, 1.0])
+                    // Scrolls sideways when the editor is narrow instead of
+                    // drawing under the results panel.
+                    ScrollArea::horizontal()
+                        .id_salt("help-modes-scroll")
+                        .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            for head in ["Mode", "Operand", "Opcode", "Bytes", "~6809", "~6309"] {
-                                ui.label(RichText::new(head).weak().small());
-                            }
-                            ui.end_row();
-                            let active_bg = ui.visuals().selection.bg_fill;
-                            let mut marked = false;
-                            for form in instruction.forms.iter().take(6) {
-                                let active = !marked
-                                    && used.as_deref().is_some_and(|b| form.matches(cpu, b));
-                                marked |= active;
-                                let cell = |text: String, weak: bool| {
-                                    let rich = mono(&text);
-                                    if active {
-                                        rich.color(strong).background_color(active_bg)
-                                    } else if weak {
-                                        rich.weak()
-                                    } else {
-                                        rich
+                            egui::Grid::new("help-modes")
+                                .num_columns(6)
+                                .spacing([12.0, 1.0])
+                                .show(ui, |ui| {
+                                    for head in
+                                        ["Mode", "Operand", "Opcode", "Bytes", "~6809", "~6309"]
+                                    {
+                                        ui.label(RichText::new(head).weak().small());
                                     }
-                                };
-                                let marker = if active { "> " } else { "  " };
-                                ui.label(cell(format!("{marker}{}", form.mode.name()), false))
-                                    .on_hover_text(if active {
-                                        "The mode this line uses"
-                                    } else {
-                                        "Addressing mode"
-                                    });
-                                ui.label(cell(form.mode.pattern().to_owned(), false));
-                                let opcode = form.opcode(cpu);
-                                ui.label(cell(
-                                    if opcode.is_empty() {
-                                        "-".into()
-                                    } else {
-                                        opcode.to_owned()
-                                    },
-                                    false,
-                                ));
-                                let bytes = form.bytes(cpu);
-                                ui.label(cell(
-                                    if bytes.is_empty() {
-                                        "-".into()
-                                    } else {
-                                        bytes.to_owned()
-                                    },
-                                    false,
-                                ));
-                                let c9 = form.cycles_6809;
-                                let c3 = form.cycles_6309;
-                                ui.label(cell(
-                                    if c9.is_empty() {
-                                        "-".into()
-                                    } else {
-                                        c9.to_owned()
-                                    },
-                                    cpu != Cpu::M6809,
-                                ));
-                                ui.label(cell(
-                                    if c3.is_empty() {
-                                        "-".into()
-                                    } else {
-                                        c3.to_owned()
-                                    },
-                                    cpu != Cpu::H6309,
-                                ));
-                                ui.end_row();
-                            }
+                                    ui.end_row();
+                                    let active_bg = ui.visuals().selection.bg_fill;
+                                    let mut marked = false;
+                                    for form in instruction.forms.iter().take(6) {
+                                        let active = !marked
+                                            && used
+                                                .as_deref()
+                                                .is_some_and(|b| form.matches(cpu, b));
+                                        marked |= active;
+                                        let cell = |text: String, weak: bool| {
+                                            let rich = mono(&text);
+                                            if active {
+                                                rich.color(strong).background_color(active_bg)
+                                            } else if weak {
+                                                rich.weak()
+                                            } else {
+                                                rich
+                                            }
+                                        };
+                                        let marker = if active { "> " } else { "  " };
+                                        ui.label(cell(
+                                            format!("{marker}{}", form.mode.name()),
+                                            false,
+                                        ))
+                                        .on_hover_text(
+                                            if active {
+                                                "The mode this line uses"
+                                            } else {
+                                                "Addressing mode"
+                                            },
+                                        );
+                                        ui.label(cell(form.mode.pattern().to_owned(), false));
+                                        let opcode = form.opcode(cpu);
+                                        ui.label(cell(
+                                            if opcode.is_empty() {
+                                                "-".into()
+                                            } else {
+                                                opcode.to_owned()
+                                            },
+                                            false,
+                                        ));
+                                        let bytes = form.bytes(cpu);
+                                        ui.label(cell(
+                                            if bytes.is_empty() {
+                                                "-".into()
+                                            } else {
+                                                bytes.to_owned()
+                                            },
+                                            false,
+                                        ));
+                                        let c9 = form.cycles_6809;
+                                        let c3 = form.cycles_6309;
+                                        ui.label(cell(
+                                            if c9.is_empty() {
+                                                "-".into()
+                                            } else {
+                                                c9.to_owned()
+                                            },
+                                            cpu != Cpu::M6809,
+                                        ));
+                                        ui.label(cell(
+                                            if c3.is_empty() {
+                                                "-".into()
+                                            } else {
+                                                c3.to_owned()
+                                            },
+                                            cpu != Cpu::H6309,
+                                        ));
+                                        ui.end_row();
+                                    }
+                                });
                         });
                 });
             }

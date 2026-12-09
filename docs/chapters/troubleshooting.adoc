@@ -1,0 +1,51 @@
+== Troubleshooting
+
+lwasm.exe not found::
+Open the options window and choose `lwasm.exe` with *Browse...*. If you
+moved LWTOOLS, click *Find* to search again.
+
+The gutter, Listing, Symbols and Memory are empty::
+lwasm writes no listing while there are errors. Fix the errors in the
+*Problems* tab first. If *as you type* is off, press kbd:[F7] after
+changing the program.
+
+Fixing one error shows new ones::
+lwasm stops after errors in its first pass, so errors of later passes
+(such as undefined symbols) only appear once those are fixed.
+
+An INCLUDE file is not found::
+The file is searched for in the source folder first, then in the
+*Include folders* of the options window. A new file that was never saved
+has no source folder: save it first.
+
+`Bad operand` on a line that looks right::
+Look for a space inside the operand: `FCB 1, 2` or `LDX # TABLE`. lwasm
+ends the operand at the first blank. Write `FCB 1,2` and `LDX #TABLE`.
+
+`Bad opcode` on a label line::
+A line whose label is not in column 1 is read as an instruction. Remove
+the spaces in front of the label. The other way round, an instruction in
+column 1 is read as a label; the help bar warns about that.
+
+`Illegal use of 6309 instruction in 6809 mode`::
+Choose CPU *6309*, or put `PRAGMA 6309` in the source.
+
+Export is refused::
+There are errors; see the *Problems* tab. An *LWLINK object file* also
+needs `SECTION` in the source.
+
+[[other-assemblers]]
+=== Sources written for other assemblers
+
+Many 6809 sources were written for assemblers such as `as9`, `asm6809` or
+Motorola's own. lwasm reads most of them, but these differences come up
+often:
+
+* *Spaces in the operand.* Other assemblers allow `FILL $FF, $DB00-*`;
+  lwasm ends the operand at the first space. Remove the spaces.
+* *Directives lwasm does not have.* lwasm reports *Bad opcode*. The help
+  bar explains lwasm's own directives; the lwasm manual lists them all. The
+  `asm09` and `m80ext` pragmas add some Motorola ASM09 and MACRO-80c
+  features.
+* *6800 mnemonics* such as `LDAA` are not accepted even with 6800
+  compatibility on; see <<cpu-chapter>>.

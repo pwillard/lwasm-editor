@@ -1,0 +1,61 @@
+== Introduction
+
+{app} is a Windows editor for 6809 and 6309 assembly language. While you
+type, it runs *lwasm*, the assembler from William Astle's LWTOOLS, and shows
+the result beside your source:
+
+* the address, bytes and clock cycles of every line,
+* errors and warnings, underlined on the line they belong to,
+* the listing, the symbol table and a memory map,
+* a help bar that explains the instruction under the cursor, with every
+  addressing mode, opcode, size and cycle count for both the 6809 and the
+  6309.
+
+When the program is ready, *Export* has lwasm write the output file: a CoCo
+LOADM binary, S-records, Intel HEX, an OS-9 module and more.
+
+The editor does not assemble anything itself and does not change lwasm.
+Everything you see comes from lwasm.exe, run exactly as you would run it
+from a command prompt. What assembles in the editor will assemble the same
+way in a batch file or a makefile.
+
+=== What you need
+
+* Windows 10 or Windows 11.
+* `lwasm.exe` from LWTOOLS (http://lwtools.ca). This guide was made with
+  lwasm {lwver}.
+
+NOTE: {app} runs on Windows only for now. A Linux version is being
+considered.
+
+// TODO(author): Linux version under consideration. If it ships, add the
+// Linux install steps and lwasm search locations to this chapter.
+
+=== Installing
+
+. Unzip `LWASM-Editor-{revnumber}.zip` into a folder of your choice, for
+  example `C:\Programs\LWASM-Editor`.
+. Start `{exe}`. There is no installer, and nothing else to install.
+
+The editor looks for `lwasm.exe` by itself, in this order:
+
+. in the same folder as `{exe}`,
+. as `{lwdefault}`,
+. in every folder on the Windows PATH.
+
+If it finds none, the status bar says *lwasm.exe not found* and the
+*lwasm options* window opens. Click *Browse...*, choose `lwasm.exe`, and the
+editor remembers it from then on (see <<options-window>>).
+
+TIP: You can also open a source file directly: drop it on `{exe}`, or use
+*Open with* in Explorer.
+
+=== A first program
+
+When there is no file open, the editor starts with a small program for the
+Color Computer that prints `HELLO FROM LWASM` through the ROM's character
+output routine. It is assembled at once, so the gutter already shows the
+addresses, bytes and cycles. Change a line and watch the gutter and the
+status bar follow.
+
+To keep it, use menu:File[Save as...].

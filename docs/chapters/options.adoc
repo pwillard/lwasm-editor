@@ -1,0 +1,25 @@
+[[options-window]]
+== lwasm Options
+
+Click *Options...* on the toolbar, or menu:Build[lwasm options...].
+
+image::options.png[pdfwidth=80%]
+
+lwasm.exe:: where lwasm is. Leave the box empty to have the editor find it
+(see <<_installing>>). *Browse...* chooses the file; *Find* clears the box
+and searches again. The line below shows the lwasm in use and its version,
+or a red message when there is none.
+Pragmas:: pragmas for every run, separated by commas. The check boxes add
+or remove the common ones; hold the mouse over one for a description.
+Defines:: symbols to define before the source, like `SET` lines: `DEBUG`
+or `RAMTOP=$7FFF`, separated by commas or spaces. Handy with `IFDEF`.
+Include folders:: more folders to search for `INCLUDE` files, one per line.
+The source folder is always searched first. *Add folder...* picks one.
+Other options:: anything else for lwasm, passed exactly as typed.
+Export also writes:: the listing (`.lst`), map (`.map`) and symbol
+(`.sym`) files written beside an exported file.
+
+At the bottom, *lwasm options now* shows the options these settings give.
+
+Every change is used on the next run. All settings are remembered between
+sessions.

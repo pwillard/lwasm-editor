@@ -1,0 +1,81 @@
+== Writing a Program
+
+=== Opening and saving
+
+* menu:File[Open...] (kbd:[Ctrl+O]) offers files ending in `.asm`, `.s`,
+  `.a09`, `.src`, `.6809` and `.txt`; choose *All files* for anything else.
+* You can also drop a file on the editor window.
+* menu:File[Open recent] lists the last eight files.
+* menu:File[Save] (kbd:[Ctrl+S]) and menu:File[Save as...]
+  (kbd:[Ctrl+Shift+S]).
+
+The editor keeps a file the way it found it. A file with Windows line ends
+(CR LF) is saved with CR LF, a file with Unix line ends with LF. A file that
+is not valid UTF-8, such as an old source with Latin-1 characters in its
+comments, is saved with exactly the same bytes. New files use CR LF.
+
+If you try to close the window, open another file or start a new one while
+there are unsaved changes, the editor asks whether to save them first.
+
+=== How lwasm reads a line
+
+lwasm uses the classic Motorola layout. Each line has up to four fields:
+
+[source,text]
+----
+label   OPCODE  operand         comment
+loop@   LDA     ,X+             next character
+----
+
+* A *label* starts in column 1. A line without a label must start with a
+  space or a Tab.
+* The *opcode* (instruction or directive) is not case sensitive. Neither are
+  register names.
+* The *operand* ends at the first space or Tab. Everything after it is the
+  comment, so `LDA #1 load one` needs no `;`. An operand cannot contain
+  spaces, except inside a quoted or delimited string.
+* A line that starts with `*` or `;` is a comment. lwasm also ignores lines
+  starting with `#`, but that is meant for C preprocessor output, not for
+  comments.
+* *Symbols are case sensitive*: `Loop` and `loop` are different labels.
+
+WARNING: Because the operand ends at the first blank, `FCB 1, 2, 3` is
+read as `FCB 1,` followed by a comment. Write `FCB 1,2,3`. Sources written
+for other assemblers often trip over this; see <<other-assemblers>>.
+
+If you type an instruction in column 1, lwasm takes it for a label. The help
+bar then warns you: *LDA is in column 1, so lwasm reads it as a label. Put a
+Tab or space in front of it.*
+
+=== Numbers, characters and local labels
+
+[cols="1,2",options="header"]
+|===
+|Write |Meaning
+|`255`, `&255` |decimal
+|`$FF`, `0xFF`, `0FFH` |hexadecimal. A number that starts with a letter
+needs the `$` or a leading `0`: `0FFH`, not `FFH`.
+|`%1010`, `1010B` |binary
+|`@17`, `17Q` |octal
+|`'A` |the ASCII value of one character
+|`"AB` |the ASCII values of two characters, as one 16-bit value
+|`*` |the address of the current line
+|===
+
+A *local label* contains `@` or `?`, for example `loop@`. Its scope ends at
+a blank line or at the end of the file, and every INCLUDE file and every
+macro has its own scope. That lets you reuse `loop@` in every routine.
+
+=== What the editor does for you
+
+Colours:: instructions, directives, labels, registers, numbers, strings and
+comments each have their own colour, in both the dark and the light theme.
+Tab:: inserts a real Tab character. Tab stops are every 8 columns, the
+same as in lwasm's listing, so columns line up in both.
+Enter:: starts the new line at the instruction column of the line above
+(switch this off with menu:View[New lines start at the instruction
+column]).
+Find:: kbd:[Ctrl+F] opens a find bar above the editor. Find is not case
+sensitive. kbd:[F3] finds the next one.
+Go to line:: kbd:[Ctrl+G].
+Text size:: kbd:[Ctrl+Plus], kbd:[Ctrl+Minus], kbd:[Ctrl+0].

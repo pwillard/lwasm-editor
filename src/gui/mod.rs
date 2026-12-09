@@ -873,6 +873,22 @@ impl EditorApp {
     // ----- navigation ----------------------------------------------------
 
     /// Char index of the start of 1-based `line` and of its end.
+    /// Put the text cursor at (line, column), both 1-based, without the
+    /// jump marker. Used by the screenshot script.
+    pub fn place_cursor(&mut self, line: usize, column: usize) -> bool {
+        match self.line_char_range(line) {
+            Some((start, end)) => {
+                let at = (start + column.saturating_sub(1)).min(end);
+                self.select_request = Some((at, at));
+                self.jump_mark = None;
+                self.cursor = (line, column);
+                self.refocus_frames = 3;
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn line_char_range(&self, line: usize) -> Option<(usize, usize)> {
         let mut start = 0;
         for (index, text) in self.source.split('\n').enumerate() {

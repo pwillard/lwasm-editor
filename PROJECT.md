@@ -4,8 +4,13 @@ Editor front end for the existing `C:\Programs\lwtools\lwasm.exe` (LWTOOLS 4.24,
 
 ## Changes
 
+- 0.1.3 (found by the User Guide screenshots): (1) a jump centred the cursor horizontally too, scrolling the gutter out of view; now the scroll target spans from the left edge to the cursor. (2) The help-bar modes table drew under the results panel when the editor was narrow; it now sits in a horizontal ScrollArea and the left part is 36% clamped 220-360 px. (3) The gutter tooltip appeared below the whole gutter (one tall widget), far from the mouse in long files; now `on_hover_text_at_pointer`. Added `--doc-shots <sample> <folder>` (docs\makeshots.bat) and `EditorApp::place_cursor`.
 - 0.1.2: Memory tab clicks were lost when the mouse moved a few pixels between press and release (the row Label was selectable, so egui started a text selection). Rows are now `selectable(false)`. The self-test clicks a byte with a 3 px move on a 401-line program scrolled to its end, waits for the scroll animation (up to ~0.3 s, so checks wait ~1 s, not a few frames) and checks the marked line is inside the editor's visible area (`jump_mark_visible`).
 - 0.1.1: hover text on the gutter (`EditorApp::gutter_tooltip`): `= value` lines give the symbol and its full value (from the symbol table, since the listing shows only 16 bits); code lines give the address, all bytes and the cycles. The row is found from the pointer y / row height.
+
+## Documentation
+
+User Guide in `docs/` (AsciiDoctor, VTTX layout): `book.adoc` + `chapters/`, theme `resources/pdfstyles/screen-theme.yml` (Ubuntu fonts; Akkurat left out), `makeit.bat` builds `LWASM-Editor_UserGuide.pdf/.html` (generated, not in git). `makeshots.bat` makes the pictures: `--doc-shots` in a neutral folder `C:\LWASM-Guide` with TEMP pointed there (no user paths in the pictures), then `tools/crop_shots.py` (boxes for a 1200 x 740 window). Open items are marked `// TODO(author):` (license, Linux).
 
 ## Layout
 
@@ -52,6 +57,17 @@ Editor front end for the existing `C:\Programs\lwtools\lwasm.exe` (LWTOOLS 4.24,
 - `build.bat` packaging run.
 - Native file dialogs and the unsaved-changes question (by hand).
 - OS-9 / obj formats on real projects.
+
+## To do
+
+- Linux version (under consideration). Points to change:
+  - `lwasm::find_lwasm` looks for `lwasm.exe`; on Linux the name is `lwasm` and the default location would be `/usr/local/bin` (LWTOOLS `make install`) instead of `C:\Programs\lwtools`.
+  - `CREATE_NO_WINDOW` is already behind `cfg(windows)`.
+  - `build.rs` (winresource icon), `.cargo/config.toml` (crt-static, MSVC only), `build.bat` and `windows_subsystem` are Windows-only; a Linux build needs its own packaging (tar.gz or AppImage).
+  - Paths in `--list`/`--output` and the temp folder are built with `Path`, so they should carry over; check INCLUDE paths with `/` and case-sensitive file names.
+  - rfd file dialogs need GTK or xdg-desktop-portal on Linux.
+  - Run the self-test and `tests/lwasm_run.rs` against a Linux lwasm build.
+  - User Guide: add Linux install steps (see the TODO in `docs/chapters/intro.adoc`).
 
 ## Ideas
 

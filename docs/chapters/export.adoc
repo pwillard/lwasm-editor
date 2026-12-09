@@ -1,0 +1,56 @@
+[[export-chapter]]
+== Exporting the Program
+
+The editor checks your program but does not write an output file until you
+ask for one.
+
+. Choose the format in the *Output* box on the toolbar.
+. Click *Export...* (or kbd:[Ctrl+E]).
+. Choose the file name. The editor suggests the source name with the
+  format's extension, in the source folder; after the first export it
+  suggests the last file you exported to.
+
+lwasm then assembles the program into that file. Export is refused
+while there are errors; the *Problems* tab shows why.
+
+=== Output formats
+
+[cols="2,1,3",options="header"]
+|===
+|Output box |lwasm |Use
+|DECB binary - CoCo LOADM (.bin) |`decb` |Disk Extended Color BASIC binary,
+for `LOADM` and `EXEC` on the CoCo. Carries the load and entry addresses.
+|Raw binary (.bin) |`raw` |just the bytes, from the lowest address; for
+EPROM programmers and ROM images.
+|Motorola S-record (.s19) |`srec` |text; for monitors, EPROM programmers and
+many emulators.
+|Intel HEX (.hex) |`ihex` |text; for EPROM programmers.
+|ASCII hex dump (.txt) |`hex` |the bytes as readable hex text.
+|Color BASIC DATA loader (.bas) |`basic` |a BASIC program that POKEs the
+code into memory.
+|LWLINK object file (.o) |`obj` |for linking with lwlink. The source must
+use `SECTION`.
+|OS-9 module (.os9) |`os9` |an OS-9 module; the source uses `MOD` and
+`EMOD`.
+|Dragon DOS binary (.bin) |`dragon` |for the Dragon 32/64.
+|Absolute binary (.abs) |`abs` |lwasm's absolute binary format.
+|===
+
+=== Extra files
+
+By default, Export also writes lwasm's listing beside the output file, with
+the extension `.lst`. In the options window you can switch that off, or
+also write a map file (`.map`) and a symbol file (`.sym`).
+
+=== Doing the same without the editor
+
+After an export, the *lwasm* tab shows the command line that makes the same
+file from your saved source, for example:
+
+[source,text]
+----
+C:\Programs\lwtools\lwasm.exe --6809 --format=srec --list=hello.lst
+  --symbols --output=hello.s19 hello.asm
+----
+
+Click *Copy* to put it on the clipboard for a batch file or makefile.

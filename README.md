@@ -2,7 +2,7 @@
 
 A Windows editor for 6809 and 6309 assembly language. It uses `lwasm.exe` from LWTOOLS to do the assembling, and shows the results next to your source as you type.
 
-Version 0.1.2.
+Version 0.1.3.
 
 ## What you need
 
@@ -81,11 +81,19 @@ The editor does not change or include lwasm. It runs lwasm.exe as a separate pro
 - Files are saved with the same line ends and character set they had when opened. Old Latin-1 files keep their exact bytes. New files use CRLF.
 - Settings and recent files are remembered between runs.
 
+## Planned (to do)
+
+- A Linux version is being considered. LWTOOLS builds on Linux and the editor's GUI library (egui) is cross-platform; see PROJECT.md for what would need changing.
+
 ## Credits
 
 - **lwasm and LWTOOLS:** William Astle (GPL-3.0). This editor runs lwasm.exe as a separate program and does not include it.
 - **Instruction summaries and flag effects:** taken from Darren Atkinson, "Motorola 6809 and Hitachi 6309 Programmers Reference" (2009).
 - **Opcodes, sizes and clock cycles:** measured with lwasm itself (`tools/probe_lwasm.py`, `tools/gen_reference.py`).
+
+## User Guide
+
+`docs\LWASM-Editor_UserGuide.pdf` (and `.html`), built from the AsciiDoctor source `docs\book.adoc` + `docs\chapters\` with `docs\makeit.bat`. The pictures come from `docs\makeshots.bat`, which runs `lwasm-editor --doc-shots` on `docs\examples\hello.asm` and crops the screenshots (`docs\tools\crop_shots.py`, needs Python with Pillow). Retake them after a change to the window.
 
 ## Build and test
 

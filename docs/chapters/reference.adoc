@@ -1,0 +1,55 @@
+[[menus]]
+== Menus and Keys
+
+=== Menus
+
+[cols="1,2,3",options="header"]
+|===
+|Menu |Item |What it does
+.7+|File |New (kbd:[Ctrl+N]) |start a new program from the sample
+|Open... (kbd:[Ctrl+O]) |open a source file
+|Open recent |the last eight files; *Clear list* empties it
+|Save (kbd:[Ctrl+S]) |save the source
+|Save as... (kbd:[Ctrl+Shift+S]) |save under a new name
+|Export... (kbd:[Ctrl+E]) |write the output file (<<export-chapter>>)
+|Exit |close the editor
+.4+|Edit |Find... (kbd:[Ctrl+F]) |open the find bar
+|Find next (kbd:[F3]) |find the next match
+|Go to line... (kbd:[Ctrl+G]) |jump to a line number
+|Next problem (kbd:[F8]) |jump to the next line with an error or warning
+.7+|Build |Assemble (kbd:[F7]) |run lwasm now
+|Export... (kbd:[Ctrl+E]) |as in File
+|Assemble as you type |run lwasm shortly after you stop typing
+|CPU |6809 or 6309
+|6800 compatibility (6800compat) |as the toolbar box
+|Output format |as the toolbar box
+|lwasm options... |the options window (<<options-window>>)
+.9+|View |Addresses and bytes beside the source |gutter address and bytes
+|Clock cycles beside the source |gutter cycles
+|Highlight the current line |a band behind the line with the cursor
+|Instruction help under the editor |the help bar
+|New lines start at the instruction column |indent new lines
+|Larger text (kbd:[Ctrl+Plus]) |make the editor text larger
+|Smaller text (kbd:[Ctrl+Minus]) |make the editor text smaller
+|Reset text size (kbd:[Ctrl+0]) |back to the normal size
+|Theme |*Follow Windows*, *Dark* or *Light*
+.2+|Help |Keys and tips |a summary of keys and tips
+|About LWASM Editor |version and credits
+|===
+
+=== Keys
+
+image::keys.png[pdfwidth=75%]
+
+=== Light theme
+
+The editor follows the Windows light or dark setting unless you choose a
+theme in menu:View[Theme]. This is the light theme:
+
+image::light-theme.png[pdfwidth=100%]
+
+=== Where settings are kept
+
+Settings, the recent files list and the window size are stored in
+`%APPDATA%\LWASM Editor\data\app.ron`. Delete that file to go back to the
+defaults.

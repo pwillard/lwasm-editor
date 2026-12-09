@@ -1,0 +1,55 @@
+== The Results Tabs
+
+[[tab-listing]]
+=== Listing
+
+image::tab-listing.png[pdfwidth=60%]
+
+lwasm's own listing of the program. Each line shows the address, up to
+eight bytes, the file and line number, the clock cycles in square brackets,
+and the source. Included files appear in place. At the end is the symbol
+table.
+
+The listing is in the right-hand panel; drag the panel's left edge to make
+it wider. *Copy* puts the whole listing on the clipboard.
+
+=== Symbols
+
+image::tab-symbols.png[pdfwidth=60%]
+
+Every symbol with its value in hex and decimal. *Kind* is *global* for
+normal labels and *local* for local labels such as `loop@`. Type in
+*Filter* to show only names containing that text.
+
+Click a name to go to the line where it is defined. If it is defined in an
+INCLUDE file or by a macro, the status bar says so instead.
+
+=== Memory
+
+image::tab-memory.png[pdfwidth=60%]
+
+The bytes of the program in address order, eight to a row, with their ASCII
+characters on the right. The colours show what each byte is:
+
+* *opcode* -- the first byte(s) of an instruction,
+* *operand* -- the rest of an instruction,
+* *data* -- bytes from `FCB`, `FDB`, `FCC` and the like,
+* *entry point* -- the byte at the address on the `END` line (shown when
+  the output format is DECB, which records the entry point),
+* `--` -- an address inside the row that the program does not use.
+
+Click any byte to go to the line that produced it.
+
+=== lwasm
+
+image::tab-lwasm.png[pdfwidth=60%]
+
+What the editor asked lwasm to do and what lwasm answered: the exact
+command line of the last run, its exit code and time, and everything lwasm
+printed.
+
+The editor's own runs use a temporary copy of your text (`lwed~src.asm`)
+and add options of their own, such as `--pragma=c` for cycle counts. After
+an *Export*, the tab also shows *Last export, as a command line*: the plain
+lwasm command that produces the same file from your saved source. *Copy*
+puts it on the clipboard, ready for a batch file or makefile.

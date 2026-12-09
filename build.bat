@@ -20,6 +20,11 @@ if exist "%OUT%" rmdir /s /q "%OUT%"
 mkdir "%OUT%" || exit /b 1
 copy /y target\release\lwasm-editor.exe "%OUT%\" >nul || exit /b 1
 copy /y README.md "%OUT%\" >nul || exit /b 1
+if exist docs\LWASM-Editor_UserGuide.pdf (
+    copy /y docs\LWASM-Editor_UserGuide.pdf "%OUT%\" >nul || exit /b 1
+) else (
+    echo NOTE: docs\LWASM-Editor_UserGuide.pdf not built - run docs\makeit.bat to include it
+)
 
 echo Self-test of the packaged program (needs lwasm.exe)...
 set LWED_SELFTEST_LOG=%TEMP%\lwasm-editor-selftest.log

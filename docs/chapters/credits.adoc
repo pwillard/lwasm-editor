@@ -1,0 +1,12 @@
+== Credits
+
+lwasm and LWTOOLS:: William Astle, http://lwtools.ca (GPL-3.0). {app} runs
+lwasm.exe as a separate program and does not include it.
+Instruction descriptions and flag effects:: Darren Atkinson, _Motorola 6809
+and Hitachi 6309 Programmer's Reference_ (2009).
+Opcodes, sizes and clock cycles:: measured with lwasm itself.
+{app}:: {author}, {homepage}. Written in Rust with egui.
+Fonts in this guide:: Ubuntu (Ubuntu Font Licence) and M+ (M+ Fonts
+License).
+
+// TODO(author): license of LWASM Editor itself.

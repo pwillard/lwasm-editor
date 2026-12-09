@@ -1,0 +1,56 @@
+== A Tour of the Window
+
+.The main window with the sample program HELLO.ASM
+image::main-window.png[pdfwidth=100%]
+
+From top to bottom:
+
+Menu bar:: *File*, *Edit*, *Build*, *View* and *Help*. See <<menus>>.
+Toolbar:: the buttons you use most: New, Open, Save, the CPU, 6800
+compatibility, Assemble, the output format, Export and Options.
+Editor:: your source, with line numbers and lwasm's results in the gutter
+on the left.
+Help bar:: under the editor: what the line with the cursor means.
+Results panel:: on the right: the tabs *Problems*, *Listing*, *Symbols*,
+*Memory* and *lwasm*. Drag its left edge to make it wider or narrower.
+Status bar:: at the bottom: whether the program assembles, its size and
+address range, the lwasm version, the cursor position and the CPU.
+
+=== The toolbar
+
+image::toolbar.png[pdfwidth=100%]
+
+New, Open..., Save:: as in the *File* menu. *Save* shows an asterisk
+(*Save **) while there are unsaved changes.
+CPU:: *6809* or *6309*. See <<cpu-chapter>>.
+6800 compat:: accept 6800 instructions such as `INX` or `TAB`.
+Assemble:: run lwasm now (kbd:[F7]).
+as you type:: run lwasm automatically shortly after you stop typing.
+Output:: the file format that *Export* writes. See <<export-chapter>>.
+Export...:: have lwasm write the output file (kbd:[Ctrl+E]).
+Options...:: the *lwasm options* window (<<options-window>>).
+
+=== The status bar
+
+image::status-bar.png[pdfwidth=100%]
+
+The coloured dot and the text on the left tell you the state of the
+program:
+
+[cols="1,3",options="header"]
+|===
+|Shows |Meaning
+|green *OK - 49 bytes, $3F00-$3F30, entry $3F00*
+|lwasm assembled the program. The size counts every byte lwasm placed; the
+range runs from the lowest to the highest address used; the entry point is
+the address on the `END` line (shown for the DECB format).
+|amber *OK, 1 warning* |assembled, but lwasm printed a warning.
+|amber *Changed since last assembly* |you have typed since the last run.
+|red *1 error* |lwasm refused the program. Click the text to see the
+*Problems* tab.
+|red *lwasm.exe not found* |see <<options-window>>.
+|===
+
+On the right are the lwasm version, the cursor's line and column, and the
+CPU in effect at the cursor (it follows `PRAGMA 6309` lines, see
+<<pragma-cpu>>).

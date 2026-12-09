@@ -1,0 +1,69 @@
+[[cpu-chapter]]
+== CPU, 6309 and Compatibility
+
+=== 6809 or 6309
+
+The *CPU* box on the toolbar (or menu:Build[CPU]) chooses what lwasm
+assembles for:
+
+6809:: lwasm `--6809`. 6309 instructions such as `LDW` or `TFM` are errors:
+*Illegal use of 6309 instruction in 6809 mode*.
+6309:: lwasm `--6309`. All 6809 instructions plus the 6309 ones.
+
+The cycle counts in the gutter and the help bar follow the CPU: on the 6309
+they are the native-mode counts.
+
+[[pragma-cpu]]
+=== PRAGMA 6309 in the source
+
+A source can choose its CPU itself with a `PRAGMA 6309` or `PRAGMA 6809`
+line. It applies from that line on, whatever the toolbar says.
+
+image::pragma-6309.png[pdfwidth=100%]
+
+The editor finds such a line and shows it beside the CPU box (*line 9:
+PRAGMA 6309*, in amber when it differs from the box). Click it to go to the
+line. The help bar and the status bar use the CPU in effect at the cursor,
+so `LDW` after the pragma is explained as a 6309 instruction:
+
+image::help-6309.png[pdfwidth=100%]
+
+=== 6800 compatibility
+
+Tick *6800 compat* to have lwasm accept the 6800 instructions that have a
+direct 6809 equivalent:
+
+`ABA CBA CLC CLI CLV CPX DES DEX DEY INS INX INY SBA SEC SEI SEV TAB TAP
+TBA TPA TSX TXS WAI`
+
+lwasm turns them into 6809 code; `INX`, for example, becomes `LEAX 1,X`.
+This is lwasm's `6800compat` pragma, so a source can also switch it on
+itself with `PRAGMA 6800compat`.
+
+NOTE: 6800 forms with the register in the mnemonic, such as `LDAA` or
+`PSHA`, are not included. Change them to `LDA`, `PSHS A` and so on.
+
+=== Other pragmas
+
+lwasm has many more pragmas that change how it reads the source. Set them
+for every run in the *lwasm options* window (<<options-window>>), or in the
+source with a `PRAGMA` line. A few that are often useful:
+
+[cols="1,3",options="header"]
+|===
+|Pragma |Effect
+|`autobranchlength` |pick short or long branches automatically
+(`<` and `>` force one)
+|`operandsizewarning` |warn where a smaller addressing mode or a short
+branch would do
+|`cescapes` |C escapes such as `\n` in `FCC`, `FCS` and `FCN` strings
+|`6809conv` |6809 convenience instructions such as `ASRD`, `CLRD`, `NEGD`
+|`6309conv` |6309 convenience instructions such as `CLRQ`, `NEGW`, `TSTQ`
+|`symbolnocase` |symbols defined from now on are not case sensitive
+|`condundefzero` |undefined symbols in `IF` conditions count as 0
+|`undefextern` |undefined symbols become external (object files)
+|`dollarnotlocal` |a `$` in a symbol does not make it local
+|===
+
+Hold the mouse over a pragma in the options window for its description.
+The lwasm manual (`manual.pdf` in the LWTOOLS folder) describes them all.
