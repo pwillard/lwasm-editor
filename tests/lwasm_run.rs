@@ -216,3 +216,47 @@ fn every_measured_form_still_assembles_the_same() {
     }
     assert!(expect.len() > 250, "{}", expect.len());
 }
+
+/// The help bar's "needs an operand" warning agrees with lwasm for every
+/// instruction (6309 with all instruction pragmas on, so all are known).
+#[test]
+fn needs_operand_matches_lwasm() {
+    use lwasm_editor::reference::{Avail, INSTRUCTIONS, needs_operand};
+    let Some(exe) = exe() else { return };
+    let mut source = String::from("\tORG\t$1000\n");
+    for i in INSTRUCTIONS {
+        source.push('\t');
+        source.push_str(i.name);
+        source.push('\n');
+    }
+    let mut job = job(exe, &source);
+    job.options.cpu = Cpu::H6309;
+    job.options.pragmas = vec!["6800compat".into(), "6809conv".into(), "6309conv".into()];
+    let run = lwasm::run(&job);
+    let rejected: std::collections::BTreeSet<&str> = run
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .filter_map(|d| d.line)
+        .filter_map(|line| INSTRUCTIONS.get(line.checked_sub(2)?))
+        // 6809-only ones (HCF, RESET, RHF) fail for that reason.
+        .filter(|i| i.on_6309 != Avail::No)
+        .map(|i| i.name)
+        .collect();
+    let flagged: std::collections::BTreeSet<&str> = INSTRUCTIONS
+        .iter()
+        .filter(|i| needs_operand(i) && i.on_6309 != Avail::No)
+        .map(|i| i.name)
+        .collect();
+    let missed: Vec<_> = rejected.difference(&flagged).collect();
+    let wrong: Vec<_> = flagged.difference(&rejected).collect();
+    assert!(
+        missed.is_empty() && wrong.is_empty(),
+        "lwasm rejects but no warning: {missed:?}; warning but lwasm accepts: {wrong:?}"
+    );
+    assert!(
+        flagged.contains("DIVQ") && flagged.len() > 150,
+        "{}",
+        flagged.len()
+    );
+}
