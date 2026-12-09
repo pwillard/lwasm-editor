@@ -467,6 +467,11 @@ pub struct Job {
     pub listing_copy: Option<PathBuf>,
     pub map_file: Option<PathBuf>,
     pub symbol_dump: Option<PathBuf>,
+    /// Open editor tabs for files this source INCLUDEs: (path as the
+    /// INCLUDE line names it, relative to the main file; text; Latin-1).
+    /// They are written beside the temporary main file, which lwasm
+    /// searches first, so unsaved include tabs are assembled as shown.
+    pub overlays: Vec<(PathBuf, String, bool)>,
 }
 
 /// Result of one lwasm run.
@@ -540,6 +545,22 @@ fn run_inner(job: &Job, run: &mut Run) -> Result<(), String> {
     let src = work.0.join(MAIN_NAME);
     fs::write(&src, crate::text::encode(&job.source, job.latin1, false))
         .map_err(|e| format!("cannot write {}: {e}", src.display()))?;
+    for (relative, text, latin1) in &job.overlays {
+        // Only plain relative paths: never write outside the work folder.
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            continue;
+        }
+        let target = work.0.join(relative);
+        if let Some(dir) = target.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        fs::write(&target, crate::text::encode(text, *latin1, false))
+            .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+    }
     let list = work.0.join("listing.lst");
     let temp_out = work.0.join("output.bin");
     let output = job.output.clone().unwrap_or_else(|| temp_out.clone());
@@ -571,9 +592,12 @@ fn run_inner(job: &Job, run: &mut Run) -> Result<(), String> {
         args.push(format!("--symbol-dump={}", sym.display()).into());
     }
     args.push(format!("--output={}", output.display()).into());
-    // Full path: the current folder is the source folder (INCLUDEBIN looks
-    // there first), not the temporary one.
-    args.push(src.clone().into_os_string());
+    // Full path with `/` separators: lwasm (Windows build) finds a file's
+    // folder only by `/`. With it, INCLUDE looks beside the temporary main
+    // file first (the open include tabs, `job.overlays`), then in the -I
+    // folders, starting with the source folder, as the manual describes.
+    // The current folder is still the source folder.
+    args.push(src.to_string_lossy().replace('\\', "/").into());
     run.command = std::iter::once(job.exe.display().to_string())
         .chain(args.iter().map(|a| quote(&a.to_string_lossy())))
         .collect::<Vec<_>>()

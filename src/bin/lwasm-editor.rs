@@ -41,17 +41,22 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             let mut app = EditorApp::new(NEW_FILE_TEMPLATE.to_owned());
+            let mut settings = None;
             if let Some(storage) = cc.storage
-                && let Some(settings) = eframe::get_value::<Settings>(storage, SETTINGS_KEY)
+                && let Some(saved) = eframe::get_value::<Settings>(storage, SETTINGS_KEY)
             {
-                app.apply_settings(&settings);
+                app.apply_settings(&saved);
+                settings = Some(saved);
             }
+            let restored =
+                source_path.is_none() && settings.as_ref().is_some_and(|s| app.restore_tabs(s));
             match source_path {
                 Some(path) => {
-                    if let Err(error) = app.load_source_from(&path) {
+                    if let Err(error) = app.open_file(&path) {
                         app.status = error;
                     }
                 }
+                None if restored => {}
                 None => {
                     app.new_document();
                     app.status = match &app.lwasm_exe {
@@ -105,6 +110,33 @@ msg\tFCN\t/OK/
 \tLDW\t#1
 ";
 
+const TABS_HELLO: &str = "\
+CHROUT\tEQU\t$A002
+SCREEN\tEQU\t$0400
+BLANK\tEQU\t$60
+\tORG\t$3F00
+start\tJSR\tcls
+\tLDX\t#message
+loop@\tLDA\t,X+
+\tBEQ\tdone@
+\tJSR\t[CHROUT]
+\tBRA\tloop@
+done@\tRTS
+message\tFCC\t/HELLO FROM LWASM/
+\tFCB\t13,0
+\tINCLUDE\tscreen.asm
+\tEND\tstart
+";
+
+const TABS_SCREEN: &str = "\
+cls\tLDX\t#SCREEN
+\tLDD\t#BLANK*256+BLANK
+next@\tSTD\t,X++
+\tCMPX\t#SCREEN+512
+\tBLO\tnext@
+\tRTS
+";
+
 struct SelfTest {
     app: EditorApp,
     frame: u32,
@@ -118,6 +150,9 @@ struct SelfTest {
     closing_at: Option<u32>,
     long_at: Option<u32>,
     click_at: Option<egui::Pos2>,
+    tabs_phase: u32,
+    tabs_wait: u32,
+    hello_bytes: usize,
 }
 
 impl SelfTest {
@@ -149,7 +184,185 @@ impl SelfTest {
         ));
     }
 
+    fn click(&mut self, pos: egui::Pos2, pressed: bool) {
+        let button = egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.inject = vec![egui::Event::PointerMoved(pos), button];
+    }
+
+    /// Several files in tabs; an INCLUDE file can only be assembled through
+    /// the file that includes it, and its unsaved text is used.
+    fn tabs_step(&mut self, ctx: &egui::Context) {
+        let bytes_of = |app: &EditorApp, i: usize| {
+            let summary = app.tab_state(i).4;
+            summary
+                .split_whitespace()
+                .next()
+                .and_then(|n| n.parse::<usize>().ok())
+                .unwrap_or(0)
+        };
+        self.tabs_wait += 1;
+        let wait = self.tabs_wait;
+        let next = |test: &mut Self| {
+            test.tabs_phase += 1;
+            test.tabs_wait = 0;
+        };
+        match self.tabs_phase {
+            1 if wait > 4 => {
+                let hello = self.dir.join("hello.asm");
+                let screen = self.dir.join("screen.asm");
+                fs::write(&hello, TABS_HELLO).unwrap();
+                fs::write(&screen, TABS_SCREEN).unwrap();
+                self.app.tab = ResultTab::Problems;
+                let before = self.app.tab_count();
+                let opened =
+                    self.app.open_file(&hello).is_ok() && self.app.open_file(&screen).is_ok();
+                let (h, s) = (
+                    self.app.tab_index_of_path(&hello).unwrap_or(0),
+                    self.app.tab_index_of_path(&screen).unwrap_or(0),
+                );
+                self.check(
+                    opened && self.app.tab_count() == before + 2 && self.app.active_tab() == s,
+                    &format!("two more files open in tabs: {} tabs", self.app.tab_count()),
+                );
+                self.app.switch_to(h);
+                self.app.set_watched(true);
+                self.hello_bytes = bytes_of(&self.app, h);
+                self.app.switch_to(s);
+                let blocked = self.app.assemble_blocked().unwrap_or_default();
+                self.check(
+                    blocked.contains("included by hello.asm"),
+                    &format!("include tab cannot be assembled: {blocked:?}"),
+                );
+                self.check(
+                    self.app.watched_root() == Some(h) && self.hello_bytes == 49,
+                    &format!(
+                        "hello.asm assembled as you type, {} bytes",
+                        self.hello_bytes
+                    ),
+                );
+                self.app.assemble_now();
+                self.check(
+                    !self.app.assembled_once,
+                    "F7 in the include tab does not assemble it",
+                );
+                // Unsaved edit in the include tab.
+                self.app.source = self.app.source.replace("\tRTS", "\tNOP\n\tRTS");
+                self.app.mark_edited(ctx.input(|i| i.time));
+                next(self);
+            }
+            2 => {
+                let h = self
+                    .app
+                    .tab_index_of_path(&self.dir.join("hello.asm"))
+                    .unwrap_or(0);
+                let (_, _, _, stale, _) = self.app.tab_state(h);
+                if !stale && bytes_of(&self.app, h) != self.hello_bytes {
+                    self.check(
+                        bytes_of(&self.app, h) == self.hello_bytes + 1,
+                        &format!(
+                            "edit in the include tab re-ran hello.asm with the unsaved text: {}",
+                            self.app.tab_state_text(h)
+                        ),
+                    );
+                    next(self);
+                } else if wait > 300 {
+                    self.check(false, "edit in the include tab re-ran hello.asm");
+                    next(self);
+                }
+            }
+            3 if wait == 10 => self.shot(ctx, "14-tabs-include"),
+            3 if wait == 14 => {
+                // A real click on the hello.asm tab.
+                let h = self
+                    .app
+                    .tab_index_of_path(&self.dir.join("hello.asm"))
+                    .unwrap_or(0);
+                match self.app.tab_rects.get(h).copied() {
+                    Some(rect) => {
+                        self.click_at = Some(rect.center());
+                        self.click(rect.center(), true);
+                    }
+                    None => self.check(false, "tab buttons drawn"),
+                }
+            }
+            3 if wait == 17 => {
+                if let Some(pos) = self.click_at {
+                    self.click(pos, false);
+                }
+            }
+            3 if wait == 24 => {
+                let h = self
+                    .app
+                    .tab_index_of_path(&self.dir.join("hello.asm"))
+                    .unwrap_or(99);
+                self.check(
+                    self.app.active_tab() == h
+                        && self.app.source_name() == "hello.asm"
+                        && self.app.assemble_blocked().is_none(),
+                    &format!("click on a tab switches to it: {}", self.app.source_name()),
+                );
+                let s = self
+                    .app
+                    .tab_index_of_path(&self.dir.join("screen.asm"))
+                    .unwrap_or(0);
+                self.check(
+                    self.app.tab_source(s).contains("\tNOP\n\tRTS") && self.app.tab_dirty(s),
+                    "the include tab kept its unsaved text",
+                );
+                // Closing a changed tab asks first (outside the self-test).
+                self.app.unattended = false;
+                let id = self.app.tab_id(s);
+                let asked = self
+                    .app
+                    .request(lwasm_editor::gui::Pending::Close(id))
+                    .is_none()
+                    && self.app.pending.is_some()
+                    && self.app.source_name() == "screen.asm";
+                self.app.pending = None;
+                self.app.unattended = true;
+                self.check(asked, "closing a changed tab asks first");
+                let tabs = self.app.tab_count();
+                self.app.close_tab_now(self.app.active_tab());
+                self.check(
+                    self.app.tab_count() == tabs - 1
+                        && self
+                            .app
+                            .tab_index_of_path(&self.dir.join("screen.asm"))
+                            .is_none(),
+                    "tab closed",
+                );
+                next(self);
+            }
+            4 if wait > 2 && !self.app.stale && !self.app.job_running() => {
+                let n = bytes_of(&self.app, self.app.active_tab());
+                self.check(
+                    n == self.hello_bytes,
+                    &format!(
+                        "after closing the changed include tab, hello.asm is back to {n} bytes"
+                    ),
+                );
+                self.shot(ctx, "15-tabs-after-close");
+                next(self);
+            }
+            4 if wait > 300 => {
+                self.check(false, "hello.asm re-assembled after the include tab closed");
+                next(self);
+            }
+            5 if wait == 6 => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            _ => {}
+        }
+    }
+
     fn step(&mut self, ctx: &egui::Context) {
+        if self.tabs_phase > 0 {
+            self.tabs_step(ctx);
+            return;
+        }
         let source_file = self.dir.join("selftest.asm");
         match self.frame {
             2 => {
@@ -365,7 +578,8 @@ impl SelfTest {
             82 => {
                 // Like a click in the side panel: the editor loses the focus.
                 self.app.refocus_frames = 0;
-                ctx.memory_mut(|m| m.surrender_focus(egui::Id::unique("lwasm-source-editor")));
+                let id = self.app.editor_id();
+                ctx.memory_mut(|m| m.surrender_focus(id));
             }
             86 => {
                 self.check(
@@ -540,7 +754,7 @@ impl SelfTest {
                     ),
                 );
                 self.shot(ctx, "13-memory-scroll");
-                self.closing_at = Some(f + 6);
+                self.tabs_phase = 1;
             }
             f if self.closing_at == Some(f) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             _ => {}
@@ -592,6 +806,9 @@ fn run_self_test() -> eframe::Result {
         closing_at: None,
         long_at: None,
         click_at: None,
+        tabs_phase: 0,
+        tabs_wait: 0,
+        hello_bytes: 0,
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -609,7 +826,7 @@ fn run_self_test() -> eframe::Result {
     let _ = fs::remove_dir_all(&dir);
 
     let mut lines = log.lock().unwrap().clone();
-    if !lines.iter().any(|l| l.contains("Memory click scrolls")) {
+    if !lines.iter().any(|l| l.contains("hello.asm is back to")) {
         SELF_TEST_OK.store(false, Ordering::SeqCst);
         lines.push("FAIL self-test did not reach the end".into());
     }
