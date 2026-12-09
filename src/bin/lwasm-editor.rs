@@ -137,6 +137,19 @@ next@\tSTD\t,X++
 \tRTS
 ";
 
+/// A file "dropped" on the window by the self-test.
+#[derive(Debug)]
+struct TestDrop(PathBuf);
+
+impl egui::DroppedFile for TestDrop {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
 struct SelfTest {
     app: EditorApp,
     frame: u32,
@@ -153,6 +166,8 @@ struct SelfTest {
     tabs_phase: u32,
     tabs_wait: u32,
     hello_bytes: usize,
+    drop_before: usize,
+    drop_file: Option<PathBuf>,
 }
 
 impl SelfTest {
@@ -353,7 +368,34 @@ impl SelfTest {
                 self.check(false, "hello.asm re-assembled after the include tab closed");
                 next(self);
             }
-            5 if wait == 6 => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            5 if wait == 4 => {
+                // With files open (and an unchanged Untitled tab in front),
+                // drop a file on the window: it gets a tab of its own.
+                self.app.new_tab();
+                self.drop_before = self.app.tab_count();
+                let dropped = self.dir.join("dropped.asm");
+                fs::write(&dropped, "\tORG\t$5000\n\tNOP\n").unwrap();
+                self.drop_file = Some(dropped);
+            }
+            5 if wait == 12 => {
+                let dropped = self.dir.join("dropped.asm");
+                let untitled_kept =
+                    (0..self.app.tab_count()).any(|i| self.app.tab_name(i) == "Untitled");
+                self.check(
+                    self.app.tab_count() == self.drop_before + 1
+                        && self.app.source_name() == "dropped.asm"
+                        && self.app.tab_index_of_path(&dropped).is_some()
+                        && untitled_kept,
+                    &format!(
+                        "dropped file opens in a new tab: {} -> {} tabs, front {}",
+                        self.drop_before,
+                        self.app.tab_count(),
+                        self.app.source_name()
+                    ),
+                );
+                self.shot(ctx, "16-dropped");
+            }
+            5 if wait == 18 => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             _ => {}
         }
     }
@@ -773,6 +815,12 @@ impl eframe::App for SelfTest {
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         raw_input.events.append(&mut self.inject);
+        // A real file drop, as Windows delivers it.
+        if let Some(path) = self.drop_file.take() {
+            raw_input
+                .dropped_files
+                .push(Arc::new(TestDrop(path)) as egui::DroppedFileHandle);
+        }
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
@@ -809,6 +857,8 @@ fn run_self_test() -> eframe::Result {
         tabs_phase: 0,
         tabs_wait: 0,
         hello_bytes: 0,
+        drop_before: 0,
+        drop_file: None,
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -826,7 +876,10 @@ fn run_self_test() -> eframe::Result {
     let _ = fs::remove_dir_all(&dir);
 
     let mut lines = log.lock().unwrap().clone();
-    if !lines.iter().any(|l| l.contains("hello.asm is back to")) {
+    if !lines
+        .iter()
+        .any(|l| l.contains("dropped file opens in a new tab"))
+    {
         SELF_TEST_OK.store(false, Ordering::SeqCst);
         lines.push("FAIL self-test did not reach the end".into());
     }

@@ -269,9 +269,12 @@ impl EditorApp {
         self.new_document();
     }
 
-    /// The active tab is an untouched "Untitled" one that may be reused.
+    /// The active tab is an untouched "Untitled" one that may be reused:
+    /// only when it is the only tab. With files open, a file opened or
+    /// dropped always gets a tab of its own.
     fn active_is_pristine(&self) -> bool {
-        self.source_path.is_none()
+        self.tabs.len() == 1
+            && self.source_path.is_none()
             && !self.dirty
             && (self.source.is_empty() || self.source == NEW_FILE_TEMPLATE)
     }
@@ -635,6 +638,20 @@ mod tests {
         let mut app = EditorApp::for_test();
         app.open_file(&main).unwrap();
         assert_eq!(app.tab_count(), 1, "the empty first tab is reused");
+        // With files open, an Untitled tab is not replaced.
+        app.new_tab();
+        let other = dir.join("other.asm");
+        std::fs::write(&other, "\tNOP\n").unwrap();
+        app.open_file(&other).unwrap();
+        assert_eq!(app.tab_count(), 3, "Untitled kept, other.asm in a new tab");
+        assert_eq!(app.tab_name(1), "Untitled");
+        app.close_tab_now(2);
+        app.close_tab_now(1);
+        app.switch_to(0);
+        assert_eq!(
+            (app.tab_count(), app.source_name().as_str()),
+            (1, "main.asm")
+        );
         app.set_watched(true);
         app.open_file(&sub).unwrap();
         assert_eq!(app.tab_count(), 2);

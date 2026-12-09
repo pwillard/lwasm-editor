@@ -4,6 +4,7 @@ Editor front end for the existing `C:\Programs\lwtools\lwasm.exe` (LWTOOLS 4.24,
 
 ## Changes
 
+- 0.2.0-alpha.2 (branch `tabs-experiment`): with files open, a file opened or dropped always gets its own tab; an unchanged Untitled tab is reused only when it is the only tab (`active_is_pristine`). The self-test now drops a real file on the window (`TestDrop`, an `egui::DroppedFile`) while an Untitled tab is in front.
 - 0.2.0-alpha.1 (branch `tabs-experiment`, not merged; the user decides after trying it): several files in tabs.
   - Design: the active tab stays in the old `EditorApp` fields; parked tabs are `tabs::Document`s and `swap_in` swaps the fields (macro `per_document!` lists them; a new per-file field must be added there). So every old method and the old self-test work unchanged.
   - User's rules: "assemble as you type" is on for one tab at most (`set_watched`). A tab whose file is INCLUDEd/USEd by another open tab cannot be assembled (`assemble_blocked`: Assemble, F7, Export, the checkbox are disabled with the reason); edits there re-run the outermost including file (`root_of`, `propagate_edit`) when that is the watched one.
