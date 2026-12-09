@@ -1,0 +1,626 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use eframe::egui;
+use lwasm_editor::gui::{
+    APP_NAME, EditorApp, NEW_FILE_TEMPLATE, ResultTab, SETTINGS_KEY, Settings,
+};
+use lwasm_editor::lwasm::{Cpu, Format};
+use lwasm_editor::reference::LineHelp;
+
+fn icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon.png"))
+        .expect("assets/icon.png is a valid PNG")
+}
+
+fn main() -> eframe::Result {
+    if env::args().any(|arg| arg == "--self-test") {
+        return run_self_test();
+    }
+    let source_path = env::args().nth(1).map(PathBuf::from);
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(APP_NAME)
+            .with_inner_size([1320.0, 820.0])
+            .with_min_inner_size([780.0, 440.0])
+            .with_drag_and_drop(true)
+            .with_icon(icon()),
+        ..Default::default()
+    };
+    eframe::run_native(
+        APP_NAME,
+        options,
+        Box::new(move |cc| {
+            let mut app = EditorApp::new(NEW_FILE_TEMPLATE.to_owned());
+            if let Some(storage) = cc.storage
+                && let Some(settings) = eframe::get_value::<Settings>(storage, SETTINGS_KEY)
+            {
+                app.apply_settings(&settings);
+            }
+            match source_path {
+                Some(path) => {
+                    if let Err(error) = app.load_source_from(&path) {
+                        app.status = error;
+                    }
+                }
+                None => {
+                    app.new_document();
+                    app.status = match &app.lwasm_exe {
+                        Some(_) => "Ready - type a program, or File > Open".into(),
+                        None => "lwasm.exe not found: set it in Build > lwasm options".into(),
+                    };
+                    if app.lwasm_exe.is_none() {
+                        app.show_options = true;
+                    }
+                }
+            }
+            Ok(Box::new(app))
+        }),
+    )
+}
+
+// ----- self-test ---------------------------------------------------------------
+
+static SELF_TEST_OK: AtomicBool = AtomicBool::new(true);
+
+const BAD_SOURCE: &str = "\
+; self-test program
+COUNT\tEQU\t3
+\tORG\t$1000
+start\tLDA\t#COUNT
+loop@\tDECA\t\tcount down
+\tBNE\tloop@
+\tLDX\t#msg
+\tJMP\tnowhere
+msg\tFCC\t/HELLO WORLD/
+\tEND\tstart
+";
+
+const INCLUDE_MAIN: &str = "\
+\tORG\t$2000
+\tJSR\tsub
+\tINCLUDE\tsubs.asm
+\tEND
+";
+
+const MACRO_SOURCE: &str = "\
+\tORG\t$3000
+print\tMACRO
+\tLDX\t#\\1
+\tJSR\tout
+\tENDM
+\tprint\tmsg
+out\tRTS
+msg\tFCN\t/OK/
+\tPRAGMA\t6309
+\tLDW\t#1
+";
+
+struct SelfTest {
+    app: EditorApp,
+    frame: u32,
+    dir: PathBuf,
+    shots: Option<PathBuf>,
+    log: Arc<Mutex<Vec<String>>>,
+    inject: Vec<egui::Event>,
+    bytes_before: usize,
+    done_at: Option<u32>,
+    hover_since: Option<f64>,
+    closing_at: Option<u32>,
+    long_at: Option<u32>,
+    click_at: Option<egui::Pos2>,
+}
+
+impl SelfTest {
+    fn check(&self, ok: bool, what: &str) {
+        if !ok {
+            SELF_TEST_OK.store(false, Ordering::SeqCst);
+        }
+        let line = format!("{} {what}", if ok { "PASS" } else { "FAIL" });
+        self.log.lock().unwrap().push(line);
+    }
+
+    /// The screenshot shows the NEXT frame, so change state a step earlier.
+    fn shot(&self, ctx: &egui::Context, name: &str) {
+        let Some(dir) = self.shots.clone() else {
+            return;
+        };
+        let path = dir.join(format!("{name}.png"));
+        let log = self.log.clone();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+            egui::ScreenshotCallback::new(move |image| {
+                let [w, h] = image.size;
+                let rgba: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
+                let saved = image::RgbaImage::from_raw(w as u32, h as u32, rgba)
+                    .is_some_and(|img| img.save(&path).is_ok());
+                log.lock()
+                    .unwrap()
+                    .push(format!("shot {} saved={saved}", path.display()));
+            }),
+        ));
+    }
+
+    fn step(&mut self, ctx: &egui::Context) {
+        let source_file = self.dir.join("selftest.asm");
+        match self.frame {
+            2 => {
+                self.check(
+                    self.app.lwasm_exe.is_some(),
+                    &format!("lwasm.exe found: {}", self.app.lwasm_version),
+                );
+                if self.app.lwasm_exe.is_none() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            3 => {
+                fs::write(&source_file, BAD_SOURCE.replace('\n', "\r\n")).unwrap();
+                let loaded = self.app.load_source_from(&source_file);
+                self.check(loaded.is_ok(), "load source from disk");
+                self.app.assemble_and_show();
+                self.check(
+                    self.app.error_count() == 1,
+                    &format!("one error found: {:?}", self.app.diagnostics),
+                );
+                self.check(self.app.error_lines == vec![8], "error is on line 8");
+                self.check(
+                    self.app.diagnostics[0].message.contains("nowhere"),
+                    "undefined symbol named",
+                );
+                self.check(self.app.tab == ResultTab::Problems, "Problems tab shown");
+                self.check(!self.app.source.contains('\r'), "CRLF normalized on load");
+                let jumped = self.app.jump_to_line(8);
+                self.check(jumped, "jump to error line");
+            }
+            8 => self.shot(ctx, "1-errors"),
+            12 => {
+                self.app.source = self.app.source.replace("nowhere", "start");
+                self.app.mark_edited(ctx.input(|i| i.time));
+                self.check(
+                    self.app.stale && self.app.dirty,
+                    "edit marks stale and dirty",
+                );
+                self.app.assemble_and_show();
+                self.check(self.app.error_count() == 0, "fixed program assembles");
+                let summary = self.app.summary();
+                self.check(
+                    summary == "22 bytes, $1000-$1015, entry $1000",
+                    &format!("summary: {summary}"),
+                );
+                let gutter = self.app.gutter_bytes(4);
+                self.check(gutter == "1000 8603", &format!("gutter line 4: {gutter:?}"));
+                self.check(
+                    self.app.gutter_bytes(2) == "= 0003",
+                    "EQU value in the gutter",
+                );
+                self.check(
+                    self.app.gutter_cycles(4) == "2",
+                    &format!("cycles line 4: {:?}", self.app.gutter_cycles(4)),
+                );
+                self.check(
+                    self.app.listing.contains("Symbol Table:"),
+                    "listing has the symbol table",
+                );
+                self.app.tab = ResultTab::Listing;
+            }
+            16 => self.shot(ctx, "2-listing"),
+            20 => {
+                self.check(
+                    self.app.definition_line("loop@") == Some(5),
+                    "loop@ defined on line 5",
+                );
+                self.app.tab = ResultTab::Symbols;
+            }
+            24 => self.shot(ctx, "3-symbols"),
+            28 => {
+                let cells = self.app.memory_cells();
+                let first = cells.first().and_then(|(_, c)| c[0]);
+                self.check(
+                    first.is_some_and(|c| c.entry && c.line == 4),
+                    "memory starts at the entry point from line 4",
+                );
+                self.app.tab = ResultTab::Memory;
+                self.app.theme = "light".into();
+                self.app.find.open = true;
+                self.app.find.query = "MSG".into();
+            }
+            32 => self.shot(ctx, "4-memory-light"),
+            36 => {
+                self.check(self.app.find_next("MSG", 0).is_some(), "find ignores case");
+                let saved = self.dir.join("saved.asm");
+                let result = self.app.save_source_to(&saved);
+                self.check(result.is_ok() && !self.app.dirty, "save source");
+                let text = fs::read_to_string(&saved).unwrap_or_default();
+                self.check(text.contains("\r\n"), "source saved with CRLF as read");
+                self.app.set_format(Format::Srec);
+                let s19 = self.dir.join("saved.s19");
+                let result = self.app.export_to(&s19);
+                let text = fs::read_to_string(&s19).unwrap_or_default();
+                self.check(
+                    result.is_ok() && text.contains("S1"),
+                    &format!("export S-record: {result:?}"),
+                );
+                self.check(
+                    self.dir.join("saved.lst").is_file(),
+                    "export also wrote the listing",
+                );
+                self.check(
+                    self.app.last_export_command.contains("--format=srec"),
+                    "export command line shown",
+                );
+                self.app.source = self.app.source.replace("\tEND", "\tBOGUS\n\tEND");
+                self.app.mark_edited(0.0);
+                let refused = self.app.export_to(&s19);
+                self.check(refused.is_err(), "export refused while errors exist");
+                self.app.theme = "dark".into();
+                self.app.find.open = false;
+                self.app.set_format(Format::Decb);
+                self.app.new_document();
+                self.check(
+                    !self.app.dirty && self.app.error_count() == 0,
+                    &format!("new program template assembles: {:?}", self.app.diagnostics),
+                );
+            }
+            40 => self.shot(ctx, "5-new-dark"),
+            42 => self.app.show_keys = true,
+            46 => self.shot(ctx, "6-keys"),
+            50 => {
+                self.app.show_keys = false;
+                fs::write(self.dir.join("subs.asm"), "sub\tRTS\n\tLDA\tnope\n").unwrap();
+                let main = self.dir.join("incmain.asm");
+                fs::write(&main, INCLUDE_MAIN).unwrap();
+                let loaded = self.app.load_source_from(&main);
+                self.check(loaded.is_ok(), "load source with INCLUDE");
+                let d = self.app.diagnostics.first().cloned();
+                self.check(
+                    d.as_ref().is_some_and(|d| {
+                        d.file.as_deref() == Some("subs.asm") && d.editor_line == Some(3)
+                    }),
+                    &format!("include error lands on the INCLUDE line: {d:?}"),
+                );
+                fs::write(self.dir.join("subs.asm"), "sub\tRTS\n").unwrap();
+                self.app.assemble_now();
+                self.check(
+                    self.app.error_count() == 0 && self.app.gutter_bytes(3) == "2003 39",
+                    &format!("include bytes on line 3: {:?}", self.app.gutter_bytes(3)),
+                );
+            }
+            54 => {
+                self.app.source = MACRO_SOURCE.into();
+                self.app.cpu = Cpu::M6809;
+                self.app.mark_edited(0.0);
+                self.app.assemble_now();
+                self.check(
+                    self.app.error_count() == 0,
+                    &format!(
+                        "PRAGMA 6309 in the source allows LDW: {:?}",
+                        self.app.diagnostics
+                    ),
+                );
+                self.check(
+                    self.app.gutter_bytes(6).starts_with("3000 8E30"),
+                    &format!(
+                        "macro call line shows the expansion: {:?}",
+                        self.app.gutter_bytes(6)
+                    ),
+                );
+                let _ = self.app.jump_to_line(10);
+            }
+            58 => {
+                let (cpu, line) = self.app.cpu_at_cursor();
+                self.check(
+                    cpu == Cpu::H6309 && line == Some(9),
+                    "help bar CPU follows PRAGMA 6309",
+                );
+                self.shot(ctx, "7-macro-pragma");
+            }
+            62 => {
+                self.app.source = "\tORG\t$100\n\tINX\n\tTAB\n".into();
+                self.app.mark_edited(0.0);
+                self.app.compat_6800 = false;
+                self.app.assemble_now();
+                let without = self.app.error_count();
+                self.app.compat_6800 = true;
+                self.app.invalidate();
+                self.app.assemble_now();
+                self.check(
+                    without == 2 && self.app.error_count() == 0,
+                    &format!(
+                        "6800 compat box: {without} errors without, {} with",
+                        self.app.error_count()
+                    ),
+                );
+                self.app.compat_6800 = false;
+                self.app.source = NEW_FILE_TEMPLATE.into();
+                self.app.mark_edited(0.0);
+                self.app.assemble_now();
+                let _ = self.app.jump_to_line(5);
+            }
+            66 => {
+                let info = self.app.current_line_info();
+                self.check(
+                    matches!(&info.help, LineHelp::Instruction(i) if i.name == "LDA")
+                        && self.app.current_line_bytes() == Some(&[0xA6, 0x80][..]),
+                    &format!("help bar shows LDA indexed on line {}", self.app.cursor.0),
+                );
+                self.shot(ctx, "8-help");
+            }
+            70 => {
+                self.app.show_options = true;
+            }
+            74 => self.shot(ctx, "9-options"),
+            78 => {
+                self.app.show_options = false;
+                let jumped = self.app.jump_to_line(7);
+                self.check(jumped, "jump to line 7");
+            }
+            82 => {
+                // Like a click in the side panel: the editor loses the focus.
+                self.app.refocus_frames = 0;
+                ctx.memory_mut(|m| m.surrender_focus(egui::Id::unique("lwasm-source-editor")));
+            }
+            86 => {
+                self.check(
+                    matches!(self.app.jump_mark, Some((7, Some(_)))),
+                    &format!(
+                        "line 7 stays marked without focus: {:?}",
+                        self.app.jump_mark
+                    ),
+                );
+                self.app.tab = ResultTab::Memory;
+            }
+            92 => {
+                // Row 3F00 holds bytes of several lines; click the 5th byte
+                // ($80, the postbyte of LDA ,X+ on line 5), not the row start.
+                match self.app.memory_rows.iter().find(|(a, _)| *a == 0x3F00) {
+                    Some((_, rect)) => {
+                        let char_width = rect.width() / 39.0;
+                        let pos = egui::pos2(
+                            rect.min.x + (6.0 + 4.0 * 3.0 + 0.5) * char_width,
+                            rect.center().y,
+                        );
+                        self.inject = vec![
+                            egui::Event::PointerMoved(pos),
+                            egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Primary,
+                                pressed: true,
+                                modifiers: egui::Modifiers::NONE,
+                            },
+                            egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Primary,
+                                pressed: false,
+                                modifiers: egui::Modifiers::NONE,
+                            },
+                        ];
+                    }
+                    None => self.check(false, "Memory row 3F00 drawn"),
+                }
+            }
+            98 => {
+                self.check(
+                    matches!(self.app.jump_mark, Some((5, _))) && self.app.cursor.0 == 5,
+                    &format!(
+                        "clicking a byte goes to its own line (5): {:?}",
+                        self.app.jump_mark
+                    ),
+                );
+            }
+            100 => self.shot(ctx, "10-memory-click"),
+            104 => {
+                self.app.tab = ResultTab::Output;
+                // Assemble as you type runs lwasm in the background.
+                self.bytes_before = self.app.placed.len();
+                self.app.source = self.app.source.replace("\tEND", "\tNOP\n\tEND");
+                self.app.mark_edited(0.0);
+                self.app.auto_assemble = true;
+            }
+            106..=400 if self.done_at.is_none() => {
+                if !self.app.stale && !self.app.job_running() {
+                    self.check(
+                        self.app.error_count() == 0
+                            && self.app.placed.len() == self.bytes_before + 1,
+                        &format!(
+                            "assemble as you type finished in the background: {} bytes",
+                            self.app.placed.len()
+                        ),
+                    );
+                    self.shot(ctx, "11-lwasm-tab");
+                    self.done_at = Some(self.frame);
+                } else if self.frame == 400 {
+                    self.check(false, "assemble as you type finished in the background");
+                    self.done_at = Some(self.frame);
+                }
+            }
+            f if self.done_at.is_some_and(|d| f == d + 4) => {
+                // Hover over the gutter of an EQU line: the tooltip explains it.
+                self.app.tab = ResultTab::Problems;
+                self.app.source = BAD_SOURCE.replace("nowhere", "start");
+                self.app.mark_edited(0.0);
+                self.app.assemble_now();
+                let tip = self.app.gutter_tooltip(2).unwrap_or_default();
+                self.check(
+                    tip.starts_with("COUNT = $0003 (3 decimal)"),
+                    &format!("gutter tooltip for the EQU line: {tip:?}"),
+                );
+                let tip = self.app.gutter_tooltip(4).unwrap_or_default();
+                self.check(
+                    tip == "Address $1000: 2 bytes\n86 03\n2 clock cycles",
+                    &format!("gutter tooltip for a code line: {tip:?}"),
+                );
+            }
+            f if self.done_at.is_some_and(|d| f == d + 8) => match self.app.gutter_rows {
+                Some((rect, row)) => {
+                    let pos = egui::pos2(rect.left() + 30.0, rect.top() + row * 1.5);
+                    self.inject = vec![egui::Event::PointerMoved(pos)];
+                    self.hover_since = Some(ctx.input(|i| i.time));
+                }
+                None => self.check(false, "gutter drawn"),
+            },
+            _ if self
+                .hover_since
+                .is_some_and(|t| ctx.input(|i| i.time) > t + 1.2)
+                && self.long_at.is_none() =>
+            {
+                self.shot(ctx, "12-gutter-tooltip");
+                self.long_at = Some(self.frame + 4);
+            }
+            f if self.long_at == Some(f) => {
+                // A long program, the editor scrolled to its end.
+                let mut long = String::from("\tORG\t$4000\n");
+                for i in 0..400 {
+                    long.push_str(&format!("l{i}\tLDA\t#{}\n", i % 200));
+                }
+                self.app.source = long;
+                self.app.mark_edited(0.0);
+                self.app.assemble_now();
+                self.inject = vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))];
+                let _ = self.app.jump_to_line(401);
+            }
+            f if self.long_at.is_some_and(|l| f == l + 50) => {
+                self.check(
+                    self.app.jump_mark_visible == Some(true),
+                    "editor scrolled to line 401",
+                );
+                self.app.tab = ResultTab::Memory;
+            }
+            f if self.long_at.is_some_and(|l| f == l + 54) => {
+                // Row $4008 cell +2 is $86 at $400A, the LDA opcode of line 7.
+                // A hand click: press and release in different frames, with
+                // the mouse moving a little in between.
+                match self.app.memory_rows.iter().find(|(a, _)| *a == 0x4008) {
+                    Some((_, rect)) => {
+                        let w = rect.width() / 39.0;
+                        let pos =
+                            egui::pos2(rect.min.x + (6.0 + 2.0 * 3.0 + 0.5) * w, rect.center().y);
+                        self.click_at = Some(pos);
+                        self.inject = vec![
+                            egui::Event::PointerMoved(pos),
+                            egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Primary,
+                                pressed: true,
+                                modifiers: egui::Modifiers::NONE,
+                            },
+                        ];
+                    }
+                    None => self.check(false, "Memory row 4008 drawn"),
+                }
+            }
+            f if self.long_at.is_some_and(|l| f == l + 57) => {
+                if let Some(pos) = self.click_at {
+                    let pos = pos + egui::vec2(3.0, 1.0);
+                    self.inject = vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed: false,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ];
+                }
+            }
+            f if self.long_at.is_some_and(|l| f == l + 100) => {
+                self.check(
+                    matches!(self.app.jump_mark, Some((7, _)))
+                        && self.app.jump_mark_visible == Some(true),
+                    &format!(
+                        "Memory click scrolls the editor to line 7: mark {:?}, visible {:?}",
+                        self.app.jump_mark, self.app.jump_mark_visible
+                    ),
+                );
+                self.shot(ctx, "13-memory-scroll");
+                self.closing_at = Some(f + 6);
+            }
+            f if self.closing_at == Some(f) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            _ => {}
+        }
+    }
+}
+
+impl eframe::App for SelfTest {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.frame += 1;
+        self.step(&ctx);
+        self.app.ui(ui, frame);
+        ctx.request_repaint();
+    }
+
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        raw_input.events.append(&mut self.inject);
+    }
+
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        visuals.panel_fill.to_normalized_gamma_f32()
+    }
+}
+
+fn run_self_test() -> eframe::Result {
+    let dir = env::temp_dir().join(format!("lwasm-editor-selftest-{}", std::process::id()));
+    fs::create_dir_all(&dir).map_err(|e| eframe::Error::AppCreation(Box::new(e)))?;
+    let shots = env::var_os("LWED_SELFTEST_SHOTS").map(PathBuf::from);
+    if let Some(shots) = &shots {
+        let _ = fs::create_dir_all(shots);
+    }
+    let log = Arc::new(Mutex::new(vec![format!(
+        "{APP_NAME} {} self-test",
+        env!("CARGO_PKG_VERSION")
+    )]));
+    let mut app = EditorApp::for_test();
+    app.format = Format::Decb;
+    let test = SelfTest {
+        app,
+        frame: 0,
+        dir: dir.clone(),
+        shots,
+        log: log.clone(),
+        inject: Vec::new(),
+        bytes_before: 0,
+        done_at: None,
+        hover_since: None,
+        closing_at: None,
+        long_at: None,
+        click_at: None,
+    };
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(format!("{APP_NAME} self-test"))
+            .with_inner_size([1320.0, 820.0])
+            .with_icon(icon()),
+        persist_window: false,
+        ..Default::default()
+    };
+    let result = eframe::run_native(
+        "LWASM Editor self-test",
+        options,
+        Box::new(|_| Ok(Box::new(test))),
+    );
+    let _ = fs::remove_dir_all(&dir);
+
+    let mut lines = log.lock().unwrap().clone();
+    if !lines.iter().any(|l| l.contains("Memory click scrolls")) {
+        SELF_TEST_OK.store(false, Ordering::SeqCst);
+        lines.push("FAIL self-test did not reach the end".into());
+    }
+    let ok = SELF_TEST_OK.load(Ordering::SeqCst) && result.is_ok();
+    lines.push(if ok {
+        "LWASM Editor GUI self-test passed".into()
+    } else {
+        "LWASM Editor GUI self-test FAILED".into()
+    });
+    let text = lines.join("\n") + "\n";
+    print!("{text}");
+    if let Some(path) = env::var_os("LWED_SELFTEST_LOG") {
+        let _ = fs::write(path, &text);
+    }
+    result?;
+    if ok { Ok(()) } else { std::process::exit(1) }
+}

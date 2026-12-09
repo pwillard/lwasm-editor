@@ -1,0 +1,60 @@
+# LWASM Editor - project notes
+
+Editor front end for the existing `C:\Programs\lwtools\lwasm.exe` (LWTOOLS 4.24, manual `C:\Programs\lwtools\manual.pdf`). Modelled on the A68 editor (`D:\DEV\6800\a68-rust`). Unlike A68, nothing is reimplemented: lwasm.exe is the assembler, and the editor shows its results.
+
+## Changes
+
+- 0.1.2: Memory tab clicks were lost when the mouse moved a few pixels between press and release (the row Label was selectable, so egui started a text selection). Rows are now `selectable(false)`. The self-test clicks a byte with a 3 px move on a 401-line program scrolled to its end, waits for the scroll animation (up to ~0.3 s, so checks wait ~1 s, not a few frames) and checks the marked line is inside the editor's visible area (`jump_mark_visible`).
+- 0.1.1: hover text on the gutter (`EditorApp::gutter_tooltip`): `= value` lines give the symbol and its full value (from the symbol table, since the listing shows only 16 bits); code lines give the address, all bytes and the cycles. The row is found from the pointer y / row height.
+
+## Layout
+
+- `src/lwasm.rs`: runs lwasm.exe.
+  - Options and formats are turned into arguments.
+  - The editor text is written as `lwed~src.asm` in a private temp folder. `~` cannot appear in a symbol or macro name, so listing tags ending in that name belong to the main file.
+  - Arguments added to every run: `-I <source folder>` first, `--pragma=c` for cycle counts, `--list --symbols --tabs=0`.
+  - lwasm runs with the source folder as its current folder, because INCLUDEBIN looks in the current folder.
+  - `CREATE_NO_WINDOW`, and a 30 s timeout.
+  - Reads `file(n) : ERROR : msg` messages from stderr, and `Warning (file:n): msg` from stdout after a successful run.
+  - `resolve_lines` maps include-file messages to the INCLUDE line, and macro messages to the `name MACRO` line + n.
+  - `decb_entry` reads the execution address from the DECB output.
+- `src/listing.rs`: parses the listing. Each row has an address, up to 8 bytes (rows that only continue the bytes are joined), an EQU value, `(tag):line` and `[n]`/`(n)` cycles. Then the `Symbol Table:` section.
+  - `line_records`: the bytes of INCLUDE files and macro expansions go on the calling line.
+  - `placed_bytes`: drives the Memory tab. A row with a cycle count is an instruction; other bytes are data.
+- `src/text.rs`: lwasm field rules (the operand ends at the first blank, inherent instructions treat the rest as a comment, FCC-style delimited strings, `'x` / `"xy` constants), Latin-1/CRLF decode and encode.
+- `src/reference.rs` + generated `src/reference_data.rs` (273 mnemonics): help-bar data, directive and pragma tables, `cpu_at_line` (PRAGMA 6809/6309).
+  - To regenerate: `py tools/probe_lwasm.py` (assembles every candidate mnemonic in 16 operand forms under 6809, 6309, and both with 6800compat/conv pragmas, and stores `tools/lwasm_forms.json`), then `py tools/gen_reference.py` (adds summaries and flags from `D:\DEV\6809\6x09_Instruction_Sets.pdf` via pdftotext, plus manual fixes in SUMMARY_FIX / FLAG_FIX).
+- `src/gui/`: `mod.rs` holds the state and the dialog-free actions. `view.rs` draws the window. `highlight.rs` does the colours.
+  - Assemble as you type runs on a worker thread, with a generation counter so a result for older text is thrown away.
+  - F7, Export and the tests run lwasm synchronously.
+- `src/bin/lwasm-editor.rs`: GUI main and `--self-test` (env vars `LWED_SELFTEST_SHOTS`, `LWED_SELFTEST_LOG`).
+
+## lwasm behaviour found (4.24) that the editor relies on
+
+- No listing, symbols or output are written when there are errors. On errors the gutter is empty and only the Problems tab is filled.
+- First-pass errors stop lwasm before the second pass, so undefined symbols only show up after those are fixed. The Problems tab says so.
+- The listing tag is the last 17 characters of the file name. Macro expansion rows are tagged with the macro name.
+- END with an operand is accepted for every format (the manual says DECB only).
+- `--format=hex` works although `--help` does not list it.
+- `6800compat` adds ABA CBA CLC CLI CLV CPX DES DEX DEY INS INX INY SBA SEC SEI SEV TAB TAP TBA TPA TSX TXS WAI. It does not add LDAA or PSHA.
+- Inherent instructions ignore the operand field (the rest of the line is a comment).
+
+## Verified
+
+- `cargo test`: 28 unit tests plus 8 tests in `tests/lwasm_run.rs`, which run the real exe. One of them checks the generated opcode table against lwasm: 270 forms.
+- Clippy at 0 warnings.
+- GUI `--self-test` passes on the debug and release builds, and I checked its 11 screenshots (dark and light themes).
+- Real sources: disasm.asm (3011 bytes) and mc6839 quad.asm (604 bytes) from `D:\DEV\6809\SBC\6809-master\sbc`. The bytes placed in the editor equal lwasm's S-record data exactly.
+- Several other files there (ExBasROM, assist09, wozmon, ...) fail under lwasm itself. They were written for as9/asm6809 (for example `FILL $FF, $DB00-*` with a blank inside the operand). That is the expected lwasm behaviour, not an editor bug.
+
+## Not yet verified
+
+- `build.bat` packaging run.
+- Native file dialogs and the unsaved-changes question (by hand).
+- OS-9 / obj formats on real projects.
+
+## Ideas
+
+- Run the program in an emulator (XRoar / VCC / MAME) after export, as `68asm.cmd` does.
+- Open INCLUDE files in tabs.
+- lwlink projects.

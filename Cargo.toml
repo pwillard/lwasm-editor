@@ -1,0 +1,23 @@
+[package]
+name = "lwasm-editor"
+version = "0.1.2"
+edition = "2024"
+description = "Windows editor for the LWTOOLS lwasm 6809/6309 assembler"
+build = "build.rs"
+
+[lib]
+name = "lwasm_editor"
+path = "src/lib.rs"
+
+[[bin]]
+name = "lwasm-editor"
+path = "src/bin/lwasm-editor.rs"
+
+[dependencies]
+eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "accesskit", "clipboard", "persistence"] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+rfd = "0.15"
+serde = { version = "1.0.229", features = ["derive"] }
+
+[build-dependencies]
+winresource = "0.1.34"
