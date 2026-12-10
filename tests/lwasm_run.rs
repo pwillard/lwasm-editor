@@ -29,6 +29,7 @@ fn job(exe: PathBuf, source: &str) -> Job {
         listing_copy: None,
         map_file: None,
         symbol_dump: None,
+        overlays: Vec::new(),
     }
 }
 

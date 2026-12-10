@@ -1,0 +1,47 @@
+[[tabs-chapter]]
+== Several Files in Tabs
+
+Every file you open gets its own tab above the editor. The tab shows the
+file name, with an asterisk (`*`) while it has unsaved changes. Hold the
+mouse over a tab to see the full path.
+
+=== Opening, switching and closing
+
+* menu:File[New] (kbd:[Ctrl+N]) or the *+* button after the last tab opens
+  a new program in a new tab.
+* menu:File[Open...] (kbd:[Ctrl+O]), menu:File[Open recent] or dropping a
+  file on the window opens it in a new tab. A file that is already open is
+  only brought to the front. An untouched *Untitled* tab is reused when it
+  is the only tab.
+* Click a tab, or press kbd:[Ctrl+Tab] / kbd:[Ctrl+Shift+Tab], to go to the
+  next or previous tab.
+* Click the *x* on a tab, middle-click the tab, or press kbd:[Ctrl+W] to
+  close it. If it has unsaved changes, the editor asks first.
+
+When you quit, the editor asks once for each tab with unsaved changes. The
+open tabs are opened again the next time you start the editor.
+
+=== Assemble as you type: one tab at a time
+
+*as you type* is on for one tab at most. Ticking it on one tab takes it off
+the tab that had it. kbd:[F7] and *Assemble* still work on any tab.
+
+=== Include files in tabs
+
+When one open tab includes another (`INCLUDE` or `USE`), the included tab
+is assembled through the file that includes it:
+
+* *Assemble*, kbd:[F7], *Export* and *as you type* are switched off on the
+  included tab; hold the mouse over them to see which file to assemble
+  instead.
+* Editing the included tab re-runs the file that includes it, when that
+  file has *as you type* on. Your unsaved text in the included tab is what
+  lwasm sees.
+* The status bar shows the state of the including file. The included tab
+  has no addresses or bytes in its gutter; the results panel names the file
+  that assembles it, with a button to go there.
+* A problem inside an included file that is open in a tab takes you to that
+  tab and line.
+
+An `INCLUDE` inside `IF` or `IFDEF` counts too, even when the condition is
+false.

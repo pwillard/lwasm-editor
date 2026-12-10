@@ -15,8 +15,6 @@ use crate::listing::ByteRole;
 use crate::lwasm::{Cpu, Format, Severity};
 use crate::reference::{Avail, LineHelp};
 
-const EDITOR_ID: &str = "lwasm-source-editor";
-
 const NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
@@ -31,12 +29,21 @@ const NEXT_PROBLEM: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Ke
 const ZOOM_IN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Equals);
 const ZOOM_OUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Minus);
 const ZOOM_RESET: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Num0);
+const CLOSE_TAB: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::W);
+const NEXT_TAB: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Tab);
+const PREV_TAB: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Tab);
 
 pub const KEYS_HELP: &[(&str, &str)] = &[
     ("F7", "Assemble now"),
     ("F8", "Go to the next problem"),
     ("Ctrl+E", "Export (write the output file with lwasm)"),
-    ("Ctrl+N / Ctrl+O", "New program / Open"),
+    (
+        "Ctrl+N / Ctrl+O",
+        "New program / Open (each in its own tab)",
+    ),
+    ("Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"),
+    ("Ctrl+W", "Close the tab (middle-click a tab does the same)"),
     ("Ctrl+S / Ctrl+Shift+S", "Save / Save as"),
     ("Ctrl+F, F3", "Find, find next"),
     ("Ctrl+G", "Go to line"),
@@ -172,9 +179,11 @@ impl EditorApp {
         if let Some(dir) = self.source_dir() {
             dialog = dialog.set_directory(dir);
         }
-        if let Some(path) = dialog.pick_file() {
-            let result = self.load_source_from(&path);
-            self.show_error(result);
+        if let Some(paths) = dialog.pick_files() {
+            for path in paths {
+                let result = self.open_file(&path);
+                self.show_error(result);
+            }
         }
     }
 
@@ -218,6 +227,10 @@ impl EditorApp {
     }
 
     fn export_dialog(&mut self) {
+        if let Some(why) = self.assemble_blocked() {
+            self.status = why;
+            return;
+        }
         if self.stale || !self.assembled_once {
             self.assemble_and_show();
         }
@@ -295,13 +308,26 @@ impl EditorApp {
 
     fn run(&mut self, ctx: &egui::Context, action: Pending) {
         match action {
-            Pending::New => self.new_document(),
+            Pending::New => self.new_tab(),
             Pending::Open(Some(path)) => {
-                let result = self.load_source_from(&path);
+                let result = self.open_file(&path);
                 self.show_error(result);
             }
             Pending::Open(None) => self.open_dialog(),
+            Pending::Close(id) => {
+                if let Some(i) = self.tab_index_of_id(id) {
+                    self.close_tab_now(i);
+                }
+            }
             Pending::Quit => {
+                // One question per changed tab.
+                if let Some(i) = self.first_dirty_tab()
+                    && !self.unattended
+                {
+                    self.switch_to(i);
+                    self.pending = Some(Pending::Quit);
+                    return;
+                }
                 self.quit_confirmed = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -359,6 +385,17 @@ impl EditorApp {
         if pressed(&SAVE) {
             self.save();
         }
+        // Ctrl+Shift+Tab before Ctrl+Tab.
+        if pressed(&PREV_TAB) {
+            self.next_tab(-1);
+        }
+        if pressed(&NEXT_TAB) {
+            self.next_tab(1);
+        }
+        if pressed(&CLOSE_TAB) {
+            let id = self.doc_id;
+            self.request_and_run(ctx, Pending::Close(id));
+        }
         if pressed(&NEW) {
             self.request_and_run(ctx, Pending::New);
         }
@@ -397,7 +434,7 @@ impl EditorApp {
     }
 
     fn find_from_cursor(&mut self, ctx: &egui::Context) {
-        let from = egui::TextEdit::load_state(ctx, egui::Id::unique(EDITOR_ID))
+        let from = egui::TextEdit::load_state(ctx, self.editor_id())
             .and_then(|s| s.cursor.char_range())
             .map(|r| r.primary.index.0.max(r.secondary.index.0))
             .unwrap_or(0);
@@ -512,7 +549,7 @@ impl EditorApp {
                     self.export_dialog();
                 }
                 ui.separator();
-                ui.checkbox(&mut self.auto_assemble, "Assemble as you type");
+                self.watch_checkbox(ui, "Assemble as you type (this tab)");
                 ui.menu_button("CPU", |ui| {
                     for cpu in [Cpu::M6809, Cpu::H6309] {
                         if ui.radio(self.cpu == cpu, cpu.name()).clicked() {
@@ -594,6 +631,113 @@ impl EditorApp {
         });
     }
 
+    /// "Assemble as you type" for the active tab: on for one tab only.
+    fn watch_checkbox(&mut self, ui: &mut egui::Ui, label: &str) {
+        let blocked = self.assemble_blocked();
+        let mut on = self.auto_assemble;
+        let response = ui.add_enabled(blocked.is_none(), egui::Checkbox::new(&mut on, label));
+        let response = match &blocked {
+            Some(why) => response.on_disabled_hover_text(format!(
+                "{why}. Edits here re-run it when that file is assembled as you type."
+            )),
+            None => response.on_hover_text(
+                "Run lwasm on this tab shortly after you stop typing. Only one tab at a \
+                 time; ticking it here takes it off the other tab.",
+            ),
+        };
+        if response.changed() {
+            self.set_watched(on);
+        }
+    }
+
+    /// One button per open file, above the editor.
+    fn tab_strip(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let dark = ui.visuals().dark_mode;
+        let live = self.watched_root();
+        let mut switch = None;
+        let mut close = None;
+        let mut new = false;
+        self.tab_rects.clear();
+        ScrollArea::horizontal()
+            .id_salt("file-tabs")
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for i in 0..self.tab_count() {
+                        let name = self.tab_name(i);
+                        let parent = self.tab_included_by(i);
+                        let mut text = RichText::new(format!(
+                            "{name}{}",
+                            if self.tab_dirty(i) { " *" } else { "" }
+                        ));
+                        if parent.is_some() {
+                            text = text.italics();
+                        }
+                        let is_live = live == Some(i);
+                        if is_live {
+                            let (rect, _) = ui
+                                .allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                            ui.painter()
+                                .circle_filled(rect.center(), 4.0, ok_color(dark));
+                        }
+                        let mut hover = self.tab_path(i).map_or_else(
+                            || "Not saved yet".to_owned(),
+                            |p| p.display().to_string(),
+                        );
+                        if let Some(p) = parent {
+                            hover.push_str(&format!(
+                                "\nIncluded by {}: assembled as part of {}",
+                                self.tab_name(p),
+                                self.tab_name(self.root_of(i))
+                            ));
+                        }
+                        if is_live {
+                            hover.push_str("\nAssembled as you type (green dot)");
+                        }
+                        hover.push_str("\nMiddle-click or Ctrl+W to close");
+                        let response = ui
+                            .add(egui::Button::selectable(i == self.active_tab(), text))
+                            .on_hover_text(hover);
+                        self.tab_rects.push(response.rect);
+                        if response.clicked() {
+                            switch = Some(i);
+                        }
+                        if response.middle_clicked() {
+                            close = Some(i);
+                        }
+                        if ui
+                            .add(egui::Button::new(RichText::new("x").small()).frame(false))
+                            .on_hover_text(format!("Close {name}"))
+                            .clicked()
+                        {
+                            close = Some(i);
+                        }
+                        ui.add_space(8.0);
+                    }
+                    if ui
+                        .add(egui::Button::new("+").frame(false))
+                        .on_hover_text("New tab (Ctrl+N)")
+                        .clicked()
+                    {
+                        new = true;
+                    }
+                });
+            });
+        ui.separator();
+        if let Some(i) = switch {
+            self.switch_to(i);
+        }
+        if let Some(i) = close {
+            let id = self.tab_id(i);
+            self.request_and_run(&ctx, Pending::Close(id));
+        }
+        if new {
+            self.new_tab();
+        }
+    }
+
     // ----- toolbar ----------------------------------------------------------
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
@@ -659,15 +803,16 @@ impl EditorApp {
             } else {
                 Color32::from_rgb(190, 215, 245)
             });
-            if ui
-                .add(assemble)
-                .on_hover_text("Run lwasm now (F7)")
-                .clicked()
-            {
+            let blocked = self.assemble_blocked();
+            let response = ui.add_enabled(blocked.is_none(), assemble);
+            let response = match &blocked {
+                Some(why) => response.on_disabled_hover_text(why.as_str()),
+                None => response.on_hover_text("Run lwasm now (F7)"),
+            };
+            if response.clicked() {
                 self.assemble_and_show();
             }
-            ui.checkbox(&mut self.auto_assemble, "as you type")
-                .on_hover_text("Run lwasm automatically shortly after you stop typing");
+            self.watch_checkbox(ui, "as you type");
             ui.separator();
 
             ui.label("Output");
@@ -683,11 +828,12 @@ impl EditorApp {
             if format != self.format {
                 self.set_format(format);
             }
-            if ui
-                .button("Export...")
-                .on_hover_text("Write the output file with lwasm (Ctrl+E)")
-                .clicked()
-            {
+            let response = ui.add_enabled(blocked.is_none(), egui::Button::new("Export..."));
+            let response = match &blocked {
+                Some(why) => response.on_disabled_hover_text(why.as_str()),
+                None => response.on_hover_text("Write the output file with lwasm (Ctrl+E)"),
+            };
+            if response.clicked() {
                 self.export_dialog();
             }
             if ui
@@ -729,10 +875,27 @@ impl EditorApp {
         let dark = ui.visuals().dark_mode;
         ui.horizontal(|ui| {
             let running = self.job.is_some();
+            let root = self.root_of(self.active_tab());
             let (color, text) = if self.lwasm_exe.is_none() {
                 (
                     error_color(dark),
                     "lwasm.exe not found - Build > lwasm options".to_owned(),
+                )
+            } else if root != self.active_tab() {
+                // An include tab: the state of the file that includes it.
+                let (errors, _, assembled, stale, _) = self.tab_state(root);
+                let color = if !assembled {
+                    ui.visuals().weak_text_color()
+                } else if errors > 0 {
+                    error_color(dark)
+                } else if stale {
+                    warn_color(dark)
+                } else {
+                    ok_color(dark)
+                };
+                (
+                    color,
+                    format!("{}: {}", self.tab_name(root), self.tab_state_text(root)),
                 )
             } else if !self.assembled_once {
                 (ui.visuals().weak_text_color(), "Not assembled".to_owned())
@@ -758,6 +921,9 @@ impl EditorApp {
             if response.clicked() {
                 if self.lwasm_exe.is_none() {
                     self.show_options = true;
+                } else if root != self.active_tab() {
+                    self.switch_to(root);
+                    self.tab = ResultTab::Problems;
                 } else if !self.diagnostics.is_empty() {
                     self.tab = ResultTab::Problems;
                 }
@@ -797,7 +963,9 @@ impl EditorApp {
         let ctx = ui.ctx().clone();
         let dark = ui.visuals().dark_mode;
         let font = FontId::monospace(self.font_size);
-        let id = egui::Id::unique(EDITOR_ID);
+        let id = self.editor_id();
+
+        self.tab_strip(ui);
 
         if self.find.open {
             ui.horizontal(|ui| {
@@ -873,7 +1041,8 @@ impl EditorApp {
         // lwasm reported problems.
         let mut gutter = egui::text::LayoutJob::default();
         let weak = ui.visuals().weak_text_color();
-        let show_results = !(self.stale && !self.auto_assemble);
+        let show_results =
+            !(self.stale && !self.active_is_live()) && self.assemble_blocked().is_none();
         for line in 1..=line_count {
             let has_error = self.error_lines.binary_search(&line).is_ok();
             let has_warning = self.warning_lines.binary_search(&line).is_ok();
@@ -965,7 +1134,7 @@ impl EditorApp {
             .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
             .show(ui, |ui| {
                 ScrollArea::both()
-                    .id_salt("editor-scroll")
+                    .id_salt(("editor-scroll", self.doc_id))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         let guide_shape = ui.painter().add(egui::Shape::Noop);
@@ -1428,6 +1597,25 @@ impl EditorApp {
 
     fn results(&mut self, ui: &mut egui::Ui) {
         let dark = ui.visuals().dark_mode;
+        if let Some(why) = self.assemble_blocked() {
+            let root = self.root_of(self.active_tab());
+            ui.label(RichText::new(why).color(warn_color(dark)));
+            ui.label(
+                RichText::new(
+                    "This file is assembled as part of that file, so it has no results of \
+                     its own. Your unsaved changes here are used when that file is assembled.",
+                )
+                .weak(),
+            );
+            if ui
+                .button(format!("Go to {}", self.tab_name(root)))
+                .on_hover_text("Show the results there")
+                .clicked()
+            {
+                self.switch_to(root);
+            }
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             let problems = if self.diagnostics.is_empty() {
                 "Problems".to_owned()
@@ -1510,11 +1698,43 @@ impl EditorApp {
                         .add(egui::Button::selectable(false, text).frame_when_inactive(false))
                         .on_hover_text(hover);
                     if response.clicked() {
-                        jump = diagnostic.editor_line;
+                        jump = Some((
+                            diagnostic.file.clone(),
+                            diagnostic.line,
+                            diagnostic.editor_line,
+                        ));
                     }
                 }
             });
-        if let Some(line) = jump {
+        if let Some((file, line, editor_line)) = jump {
+            self.go_to_problem(file.as_deref(), line, editor_line);
+        }
+    }
+
+    /// A problem inside an INCLUDE file that is open in a tab goes to that
+    /// tab and line; otherwise to the line in this file.
+    fn go_to_problem(
+        &mut self,
+        file: Option<&str>,
+        line: Option<usize>,
+        editor_line: Option<usize>,
+    ) {
+        if let (Some(file), Some(line)) = (file, line) {
+            let wanted = file.replace('/', "\\").to_lowercase();
+            let tab = (0..self.tab_count()).find(|&i| {
+                i != self.active_tab()
+                    && self.tab_path(i).is_some_and(|p| {
+                        let p = crate::gui::normalized(p);
+                        p == wanted || p.ends_with(&format!("\\{wanted}"))
+                    })
+            });
+            if let Some(tab) = tab {
+                self.switch_to(tab);
+                self.jump_to_line(line);
+                return;
+            }
+        }
+        if let Some(line) = editor_line {
             self.jump_to_line(line);
         }
     }
@@ -2145,18 +2365,19 @@ impl EditorApp {
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect()
         });
-        if let Some(path) = dropped.into_iter().next() {
+        for path in dropped {
             self.request_and_run(ctx, Pending::Open(Some(path)));
         }
     }
 
     fn handle_close_request(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested())
-            && self.dirty
             && !self.quit_confirmed
             && !self.unattended
+            && let Some(i) = self.first_dirty_tab()
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.switch_to(i);
             self.pending = Some(Pending::Quit);
         }
     }

@@ -8,6 +8,7 @@ From top to bottom:
 Menu bar:: *File*, *Edit*, *Build*, *View* and *Help*. See <<menus>>.
 Toolbar:: the buttons you use most: New, Open, Save, the CPU, 6800
 compatibility, Assemble, the output format, Export and Options.
+Tabs:: one per open file, above the editor. See <<tabs-chapter>>.
 Editor:: your source, with line numbers and lwasm's results in the gutter
 on the left.
 Help bar:: under the editor: what the line with the cursor means.

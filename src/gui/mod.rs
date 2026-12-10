@@ -6,7 +6,10 @@
 //! dialogs live only in thin wrappers in `view.rs`.
 
 pub mod highlight;
+mod tabs;
 mod view;
+
+pub use tabs::{include_names, normalized};
 
 pub use view::{KEYS_HELP, SETTINGS_KEY};
 
@@ -55,6 +58,8 @@ pub enum Pending {
     New,
     /// Open this file, or show the Open dialog when `None`.
     Open(Option<PathBuf>),
+    /// Close the tab with this id.
+    Close(u64),
     Quit,
 }
 
@@ -87,6 +92,11 @@ pub struct Settings {
     pub font_size: f32,
     pub theme: String,
     pub recent: Vec<PathBuf>,
+    /// Tabs open at the end of the last session.
+    pub open_tabs: Vec<PathBuf>,
+    pub active_tab: Option<PathBuf>,
+    /// The tab that was assembled as you type.
+    pub watched_tab: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -113,6 +123,9 @@ impl Default for Settings {
             font_size: 14.0,
             theme: "system".into(),
             recent: Vec::new(),
+            open_tabs: Vec::new(),
+            active_tab: None,
+            watched_tab: None,
         }
     }
 }
@@ -144,6 +157,20 @@ pub struct MemoryCell {
 }
 
 pub struct EditorApp {
+    /// Parked tabs; the active tab's slot holds a placeholder (tabs.rs).
+    pub(crate) tabs: Vec<tabs::Document>,
+    pub(crate) active: usize,
+    pub(crate) next_doc_id: u64,
+    /// Id of the active tab (kept with the tab when it is parked).
+    pub doc_id: u64,
+    /// Options of the last run of this tab (re-run when they changed).
+    pub(crate) last_options: Option<Options>,
+    /// Bumped on every change to any tab text, path or option (include
+    /// graph cache).
+    pub(crate) content_rev: u64,
+    pub(crate) include_cache: tabs::IncludeCache,
+    /// Assemble as you type for new tabs when no tab has it.
+    pub auto_default: bool,
     pub source: String,
     pub source_path: Option<PathBuf>,
     /// The file was read as Latin-1 and is written back that way.
@@ -222,6 +249,9 @@ pub struct EditorApp {
     /// area last frame. Self-test only.
     #[doc(hidden)]
     pub jump_mark_visible: Option<bool>,
+    /// Tab buttons drawn last frame (self-test clicks).
+    #[doc(hidden)]
+    pub tab_rects: Vec<eframe::egui::Rect>,
     /// Lint hints of the source, keyed by a hash of the text.
     hints_cache: std::cell::RefCell<Option<(u64, std::rc::Rc<Vec<SourceHint>>)>>,
     pub(crate) last_edit_time: Option<f64>,
@@ -240,6 +270,14 @@ pub struct EditorApp {
 impl EditorApp {
     pub fn new(source: String) -> Self {
         let mut app = Self {
+            tabs: vec![tabs::Document::blank()],
+            active: 0,
+            next_doc_id: 2,
+            doc_id: 1,
+            last_options: None,
+            content_rev: 0,
+            include_cache: Default::default(),
+            auto_default: true,
             source,
             source_path: None,
             latin1: false,
@@ -295,6 +333,7 @@ impl EditorApp {
             memory_rows: Vec::new(),
             gutter_rows: None,
             jump_mark_visible: None,
+            tab_rects: Vec::new(),
             hints_cache: Default::default(),
             last_edit_time: None,
             generation: 0,
@@ -330,6 +369,7 @@ impl EditorApp {
         self.export_map = s.export_map;
         self.export_symbols = s.export_symbols;
         self.auto_assemble = s.auto_assemble;
+        self.auto_default = s.auto_assemble;
         self.show_addresses = s.show_addresses;
         self.show_cycles = s.show_cycles;
         self.highlight_line = s.highlight_line;
@@ -345,7 +385,7 @@ impl EditorApp {
     }
 
     pub fn settings(&self) -> Settings {
-        Settings {
+        let mut settings = Settings {
             lwasm_path: self.lwasm_path.clone(),
             cpu: self.cpu,
             compat_6800: self.compat_6800,
@@ -357,7 +397,7 @@ impl EditorApp {
             export_listing: self.export_listing,
             export_map: self.export_map,
             export_symbols: self.export_symbols,
-            auto_assemble: self.auto_assemble,
+            auto_assemble: self.auto_default,
             show_addresses: self.show_addresses,
             show_cycles: self.show_cycles,
             highlight_line: self.highlight_line,
@@ -367,7 +407,10 @@ impl EditorApp {
             font_size: self.font_size,
             theme: self.theme.clone(),
             recent: self.recent.clone(),
-        }
+            ..Settings::default()
+        };
+        self.tab_settings(&mut settings);
+        settings
     }
 
     // ----- lwasm --------------------------------------------------------
@@ -425,11 +468,13 @@ impl EditorApp {
             listing_copy: None,
             map_file: None,
             symbol_dump: None,
+            overlays: self.overlays_for(self.active),
         }
     }
 
     /// The results no longer match the source or options.
     pub fn invalidate(&mut self) {
+        self.content_rev += 1;
         self.stale = true;
         self.generation += 1;
     }
@@ -438,6 +483,10 @@ impl EditorApp {
 
     /// Runs lwasm now and waits for it (F7, export, tests).
     pub fn assemble_now(&mut self) {
+        if let Some(why) = self.assemble_blocked() {
+            self.status = why;
+            return;
+        }
         self.job = None;
         let run = lwasm::run(&self.job(None));
         self.apply_run(run);
@@ -549,22 +598,12 @@ impl EditorApp {
             format!("Assembly succeeded: {}", self.summary())
         };
         self.last_run = Some(run);
+        self.last_options = Some(self.options());
     }
 
     /// "18 bytes, $1000-$1011, entry $1000"
     pub fn summary(&self) -> String {
-        let count = self.placed.len();
-        let mut text = format!("{count} byte{}", plural(count));
-        if let (Some(low), Some(high)) = (
-            self.placed.iter().map(|p| p.0).min(),
-            self.placed.iter().map(|p| p.0).max(),
-        ) {
-            text.push_str(&format!(", ${low:04X}-${high:04X}"));
-        }
-        if let Some(entry) = self.entry_point {
-            text.push_str(&format!(", entry ${entry:04X}"));
-        }
-        text
+        summary_of(&self.placed, self.entry_point)
     }
 
     pub fn error_count(&self) -> usize {
@@ -579,15 +618,27 @@ impl EditorApp {
         self.dirty = true;
         self.invalidate();
         self.last_edit_time = Some(now);
+        self.propagate_edit(now);
     }
 
-    /// Starts assemble-as-you-type when due. Returns seconds until it is
-    /// due (or a short poll interval while lwasm runs).
+    /// Starts assemble-as-you-type for the one tab that has it (or the file
+    /// that includes that tab) when due. Returns seconds until it is due
+    /// (or a short poll interval while lwasm runs).
     pub fn auto_assemble_tick(&mut self, now: f64) -> Option<f64> {
+        let Some(tab) = self.watched_root() else {
+            return self.poll_background().then_some(0.05);
+        };
+        self.with_tab(tab, |app| app.tick_this_tab(now))
+    }
+
+    fn tick_this_tab(&mut self, now: f64) -> Option<f64> {
         if self.poll_background() {
             return Some(0.05);
         }
-        if !self.auto_assemble || !self.stale {
+        if self.assembled_once && self.last_options.as_ref() != Some(&self.options()) {
+            self.invalidate();
+        }
+        if !self.stale {
             return None;
         }
         let due = self.last_edit_time.map_or(now, |t| t + AUTO_ASSEMBLE_DELAY);
@@ -661,7 +712,7 @@ impl EditorApp {
         self.invalidate();
         self.status = format!("Opened {}", path.display());
         self.select_request = Some((0, 0));
-        if self.auto_assemble {
+        if self.auto_assemble && self.assemble_blocked().is_none() {
             self.assemble_now();
             self.status = format!("Opened {} - {}", path.display(), self.short_result());
         }
@@ -725,6 +776,9 @@ impl EditorApp {
         }
         if path.is_dir() {
             return Err(format!("output path is a folder: {}", path.display()));
+        }
+        if let Some(why) = self.assemble_blocked() {
+            return Err(why);
         }
         if self.stale || !self.assembled_once {
             self.assemble_now();
@@ -803,13 +857,22 @@ impl EditorApp {
         )
     }
 
-    /// Run `action` now, or ask first when there are unsaved changes.
+    /// Run `action` now, or ask first when it would lose unsaved changes
+    /// (closing a changed tab, quitting). New and Open add tabs, so they
+    /// never ask.
     pub fn request(&mut self, action: Pending) -> Option<Pending> {
-        if self.dirty && !self.unattended {
-            self.pending = Some(action);
-            None
-        } else {
-            Some(action)
+        let ask_for = match &action {
+            Pending::New | Pending::Open(_) => None,
+            Pending::Close(id) => self.tab_index_of_id(*id).filter(|&i| self.tab_dirty(i)),
+            Pending::Quit => self.first_dirty_tab(),
+        };
+        match ask_for {
+            Some(i) if !self.unattended => {
+                self.switch_to(i);
+                self.pending = Some(action);
+                None
+            }
+            _ => Some(action),
         }
     }
 
@@ -1073,7 +1136,7 @@ impl EditorApp {
     /// Hover text for the gutter of one line: what the `= value` or the
     /// address and bytes mean, in full.
     pub fn gutter_tooltip(&self, line: usize) -> Option<String> {
-        if self.stale && !self.auto_assemble {
+        if (self.stale && !self.active_is_live()) || self.assemble_blocked().is_some() {
             return None;
         }
         let record = self
@@ -1135,6 +1198,22 @@ impl EditorApp {
         }
         rows.into_iter().collect()
     }
+}
+
+/// "18 bytes, $1000-$1011, entry $1000"
+pub fn summary_of(placed: &[(u32, u8, usize, ByteRole)], entry: Option<u16>) -> String {
+    let count = placed.len();
+    let mut text = format!("{count} byte{}", plural(count));
+    if let (Some(low), Some(high)) = (
+        placed.iter().map(|p| p.0).min(),
+        placed.iter().map(|p| p.0).max(),
+    ) {
+        text.push_str(&format!(", ${low:04X}-${high:04X}"));
+    }
+    if let Some(entry) = entry {
+        text.push_str(&format!(", entry ${entry:04X}"));
+    }
+    text
 }
 
 /// Does the source's END line name an execution address?

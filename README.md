@@ -2,7 +2,7 @@
 
 A Windows editor for 6809 and 6309 assembly language. It uses `lwasm.exe` from LWTOOLS to do the assembling, and shows the results next to your source as you type.
 
-Version 0.1.5.
+Version 0.2.0: several files in tabs.
 
 ## What you need
 
@@ -29,6 +29,13 @@ The editor does not change or include lwasm. It runs lwasm.exe as a separate pro
   - For an instruction: what it does, which flags it changes, and every addressing mode with opcode, size and clock cycles for the 6809 and the 6309. The mode this line uses is marked.
   - For a directive or PRAGMA line: what it does, with an example.
   - Otherwise: how a line is laid out.
+
+## Several files in tabs (since 0.2.0)
+
+- Every file you open, drop or start with New gets its own tab. A file that is already open is only brought to the front.
+- Assemble as you type is on for one tab at a time.
+- A tab whose file is INCLUDEd (or USEd) by another open tab is assembled through that file: Assemble, F7 and Export are off there, and edits re-run the including file, unsaved text included.
+- Closing or quitting asks once per changed tab. Open tabs come back next time.
 
 ## Toolbar
 
@@ -68,7 +75,9 @@ The editor does not change or include lwasm. It runs lwasm.exe as a separate pro
 | F7 | Assemble now |
 | F8 | Next problem |
 | Ctrl+E | Export |
-| Ctrl+N / Ctrl+O | New / Open |
+| Ctrl+N / Ctrl+O | New / Open (each in its own tab) |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Ctrl+W | Close the tab (or middle-click it) |
 | Ctrl+S / Ctrl+Shift+S | Save / Save as |
 | Ctrl+F, F3 | Find, find next |
 | Ctrl+G | Go to line |

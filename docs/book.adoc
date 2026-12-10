@@ -8,8 +8,8 @@
 :author: Pete Willard
 :email: petewillard@gmail.com
 :homepage: http://www.railsimstuff.com
-:revnumber: 0.1.5
-:revdate: 2026-12-09
+:revnumber: 0.2.0
+:revdate: 2026-12-10
 :revremark: First edition
 :copyright: Copyright © 2026
 :title-logo-image: image:icon.png[pdfwidth=1.6in,align=right]
@@ -48,6 +48,8 @@ include::chapters/tour.adoc[]
 include::chapters/writing.adoc[]
 
 include::chapters/assembling.adoc[]
+
+include::chapters/tabs.adoc[]
 
 include::chapters/helpbar.adoc[]
 

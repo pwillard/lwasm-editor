@@ -6,8 +6,8 @@
 [cols="1,2,3",options="header"]
 |===
 |Menu |Item |What it does
-.7+|File |New (kbd:[Ctrl+N]) |start a new program from the sample
-|Open... (kbd:[Ctrl+O]) |open a source file
+.7+|File |New (kbd:[Ctrl+N]) |start a new program from the sample, in a new tab
+|Open... (kbd:[Ctrl+O]) |open a source file in a new tab
 |Open recent |the last eight files; *Clear list* empties it
 |Save (kbd:[Ctrl+S]) |save the source
 |Save as... (kbd:[Ctrl+Shift+S]) |save under a new name
@@ -19,7 +19,7 @@
 |Next problem (kbd:[F8]) |jump to the next line with an error or warning
 .7+|Build |Assemble (kbd:[F7]) |run lwasm now
 |Export... (kbd:[Ctrl+E]) |as in File
-|Assemble as you type |run lwasm shortly after you stop typing
+|Assemble as you type (this tab) |run lwasm shortly after you stop typing; one tab at a time
 |CPU |6809 or 6309
 |6800 compatibility (6800compat) |as the toolbar box
 |Output format |as the toolbar box
@@ -40,6 +40,9 @@
 === Keys
 
 image::keys.png[pdfwidth=75%]
+
+For tabs (<<tabs-chapter>>): kbd:[Ctrl+Tab] / kbd:[Ctrl+Shift+Tab] go to
+the next / previous tab, kbd:[Ctrl+W] closes the tab.
 
 === Light theme
 
