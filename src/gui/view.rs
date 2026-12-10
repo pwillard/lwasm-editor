@@ -59,6 +59,7 @@ pub const KEYS_HELP: &[(&str, &str)] = &[
         "Enter",
         "New line starts at the instruction column (View menu)",
     ),
+    ("Shift+Enter", "New line starts in column 1, for a label"),
 ];
 
 /// Common pragmas offered as check boxes in Options.
@@ -582,6 +583,7 @@ impl EditorApp {
                 );
                 ui.checkbox(&mut self.show_cycles, "Clock cycles beside the source");
                 ui.checkbox(&mut self.highlight_line, "Highlight the current line");
+                ui.checkbox(&mut self.field_guides, "Field guides (shaded label column)");
                 ui.checkbox(&mut self.show_help, "Instruction help under the editor");
                 ui.checkbox(
                     &mut self.auto_indent,
@@ -1091,6 +1093,8 @@ impl EditorApp {
 
         let error_lines = self.error_lines.clone();
         let warning_lines = self.warning_lines.clone();
+        let marks: Vec<(usize, std::ops::Range<usize>)> =
+            self.hints().iter().map(|h| (h.0, h.1.clone())).collect();
         let layout_font = font.clone();
         let tabs = ctx.fonts_mut(|f| highlight::TabWidths {
             space: f.glyph_width(&font, ' '),
@@ -1103,12 +1107,26 @@ impl EditorApp {
                 dark,
                 &error_lines,
                 &warning_lines,
+                &marks,
                 Some(tabs),
             );
             ui.ctx().fonts_mut(|f| f.layout_job(job))
         };
         let enter_pressed = ctx.memory(|m| m.has_focus(id))
             && ctx.input(|i| i.key_pressed(Key::Enter) && i.modifiers.is_none());
+        // Shift+Enter: a new line in column 1 (a label line), no indent.
+        if ctx.memory(|m| m.has_focus(id))
+            && ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Enter))
+            && let Some(range) =
+                egui::TextEdit::load_state(&ctx, id).and_then(|s| s.cursor.char_range())
+        {
+            let [a, b] = [range.primary.index.0, range.secondary.index.0];
+            let at = self.break_to_label_line(a.min(b), a.max(b));
+            self.select_request = Some((at, at));
+            self.jump_mark = None;
+            self.mark_edited(now);
+        }
+        let guide_space = tabs.space;
 
         let editor_bg = ui.visuals().extreme_bg_color;
         egui::Frame::new()
@@ -1119,6 +1137,7 @@ impl EditorApp {
                     .id_salt(("editor-scroll", self.doc_id))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        let guide_shape = ui.painter().add(egui::Shape::Noop);
                         let highlight_shape = ui.painter().add(egui::Shape::Noop);
                         let mark_shape = ui.painter().add(egui::Shape::Noop);
                         let row_left = ui.max_rect().left();
@@ -1154,6 +1173,43 @@ impl EditorApp {
                                 .desired_rows(rows)
                                 .layouter(&mut layouter)
                                 .show(ui);
+                            if self.field_guides {
+                                // Label column: from the text's left edge to the
+                                // first tab stop, where instructions start.
+                                let left = output.galley_pos.x;
+                                let stop = left + highlight::TAB_STOP as f32 * guide_space;
+                                let top = output.response.rect.top();
+                                let bottom =
+                                    output.response.rect.bottom().max(ui.clip_rect().bottom());
+                                let rect = egui::Rect::from_x_y_ranges(
+                                    left - 2.0..=stop - 3.0,
+                                    top..=bottom,
+                                );
+                                let (fill, edge) = if dark {
+                                    (
+                                        egui::Color32::from_white_alpha(7),
+                                        egui::Color32::from_white_alpha(28),
+                                    )
+                                } else {
+                                    (
+                                        egui::Color32::from_black_alpha(10),
+                                        egui::Color32::from_black_alpha(40),
+                                    )
+                                };
+                                ui.painter().set(
+                                    guide_shape,
+                                    egui::Shape::Vec(vec![
+                                        egui::Shape::rect_filled(rect, 0.0, fill),
+                                        egui::Shape::line_segment(
+                                            [
+                                                egui::pos2(stop - 3.0, rect.top()),
+                                                egui::pos2(stop - 3.0, rect.bottom()),
+                                            ],
+                                            egui::Stroke::new(1.0, edge),
+                                        ),
+                                    ]),
+                                );
+                            }
                             if let Some((_, flash, start)) = jump_mark {
                                 let top = output
                                     .galley
@@ -1257,13 +1313,37 @@ impl EditorApp {
         let used = self.current_line_bytes().map(<[u8]>::to_vec);
         let line_cycles = self.current_line_cycles().map(str::to_owned);
         ui.add_space(4.0);
-        if let Some(word) = &info.column1_keyword {
-            ui.label(
-                RichText::new(format!(
-                    "{word} is in column 1, so lwasm reads it as a label. Put a Tab or space in front of it."
-                ))
-                .color(warn_color(dark)),
-            );
+        for hint in self.line_hints(self.cursor.0) {
+            ui.label(RichText::new(hint.message()).color(warn_color(dark)));
+        }
+        if let Some((name, value, uses)) = self.label_at(self.cursor.0) {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Label").strong());
+                ui.label(
+                    mono(&name)
+                        .strong()
+                        .color(highlight::color(highlight::Kind::Label, dark)),
+                );
+                if let Some(v) = value {
+                    ui.label(mono(&format!("= ${v:04X}")));
+                }
+                let used = match uses.as_slice() {
+                    [] => "not used yet".to_owned(),
+                    [one] => format!("used on line {one}"),
+                    many if many.len() <= 8 => format!(
+                        "used on lines {}",
+                        many.iter()
+                            .map(|l| l.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    many => format!("used on {} lines", many.len()),
+                };
+                ui.label(RichText::new(used).weak());
+                ui.label(
+                    RichText::new("- names are case sensitive (Start and start differ)").weak(),
+                );
+            });
         }
         if let Some(text) = &info.missing_operand {
             ui.label(RichText::new(text).color(error_color(dark)));

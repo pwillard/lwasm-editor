@@ -1,6 +1,6 @@
 [package]
 name = "lwasm-editor"
-version = "0.2.0-alpha.3"
+version = "0.2.0-alpha.4"
 edition = "2024"
 description = "Windows editor for the LWTOOLS lwasm 6809/6309 assembler"
 build = "build.rs"

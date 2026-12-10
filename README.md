@@ -2,7 +2,7 @@
 
 A Windows editor for 6809 and 6309 assembly language. It uses `lwasm.exe` from LWTOOLS to do the assembling, and shows the results next to your source as you type.
 
-Version 0.2.0-alpha.3 (experimental branch `tabs-experiment`: several files in tabs, see PROJECT.md).
+Version 0.2.0-alpha.4 (experimental branch `tabs-experiment`: several files in tabs, see PROJECT.md).
 
 ## What you need
 

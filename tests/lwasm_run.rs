@@ -261,3 +261,60 @@ fn needs_operand_matches_lwasm() {
         flagged.len()
     );
 }
+
+/// The editor's label/name hints agree with lwasm: an indented lone word is
+/// "Bad opcode", a name differing only in case is "Undefined symbol", and
+/// the things not flagged (indented `label:`, macro calls) assemble. lwasm
+/// stops at a bad opcode before resolving names, so two sources.
+#[test]
+fn lint_hints_match_lwasm() {
+    use lwasm_editor::lint::{Hint, source_hints};
+    let Some(exe) = exe() else { return };
+    let body = "\tORG\t$1000\nStart\tNOP\nshow\tMACRO\n\tNOP\n\tENDM\n\tSHOW\n\tshow\n  done:\tNOP\n  next:\n\tBRA\tnext\n\tLDX\t#START\n\tFCC\t/start/\n\tEND\tstart\n";
+    let with_bad_opcode = body.replacen("Start\tNOP\n", "Start\tNOP\n  begin\n", 1);
+    for (source, want) in [
+        (
+            body.to_owned(),
+            vec![(11, "Undefined symbol"), (13, "Undefined symbol")],
+        ),
+        (with_bad_opcode, vec![(3, "Bad opcode")]),
+    ] {
+        let mut hinted: Vec<(usize, &str)> = source_hints(&source)
+            .iter()
+            .map(|(line, _, hint)| {
+                (
+                    *line,
+                    match hint {
+                        Hint::IndentedLabel(_) => "Bad opcode",
+                        Hint::CaseMismatch { .. } => "Undefined symbol",
+                        Hint::KeywordInColumn1(_) => "none",
+                    },
+                )
+            })
+            .collect();
+        hinted.sort();
+        let run = lwasm::run(&job(exe.clone(), &source));
+        let errors: Vec<(usize, String)> = run
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .filter_map(|d| Some((d.line?, d.message.clone())))
+            .collect();
+        if want.len() == 1 {
+            // Only the bad opcode counts here; names are not resolved.
+            hinted.retain(|h| h.1 == "Bad opcode");
+        }
+        assert_eq!(hinted, want);
+        for (line, text) in &want {
+            assert!(
+                errors.iter().any(|(l, m)| l == line && m.contains(text)),
+                "line {line}: lwasm said {errors:?}"
+            );
+        }
+        assert_eq!(
+            errors.len(),
+            want.len(),
+            "lwasm errors not hinted: {errors:?}"
+        );
+    }
+}

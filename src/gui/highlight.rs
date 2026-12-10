@@ -235,14 +235,28 @@ pub struct TabWidths {
     pub tab_glyph: f32,
 }
 
+/// Underline for words with a lint hint.
+pub fn hint_stroke(dark: bool) -> egui::Stroke {
+    egui::Stroke::new(
+        2.0,
+        if dark {
+            Color32::from_rgb(255, 140, 60)
+        } else {
+            Color32::from_rgb(220, 90, 0)
+        },
+    )
+}
+
 /// Highlight a whole buffer. Lines in `error_lines` are underlined red,
-/// lines in `warning_lines` amber.
+/// lines in `warning_lines` amber; `marks` (1-based line, byte range) are
+/// words with a lint hint, underlined orange.
 pub fn layout_job(
     text: &str,
     font: FontId,
     dark: bool,
     error_lines: &[usize],
     warning_lines: &[usize],
+    marks: &[(usize, Range<usize>)],
     tabs: Option<TabWidths>,
 ) -> LayoutJob {
     let mut job = LayoutJob::default();
@@ -257,13 +271,36 @@ pub fn layout_job(
         } else {
             egui::Stroke::NONE
         };
+        let line_marks: Vec<&Range<usize>> = marks
+            .iter()
+            .filter(|(l, _)| *l == index + 1)
+            .map(|(_, r)| r)
+            .collect();
         let mut column = 0;
         let mut lead = 0.0;
+        // Spans, cut where a marked word starts or ends.
+        let mut pieces: Vec<(Kind, Range<usize>, bool)> = Vec::new();
         for (kind, range) in spans(line) {
+            let mut cuts: Vec<usize> = line_marks
+                .iter()
+                .flat_map(|m| [m.start, m.end])
+                .filter(|&c| c > range.start && c < range.end)
+                .collect();
+            cuts.sort_unstable();
+            let mut start = range.start;
+            for end in cuts.into_iter().chain([range.end]) {
+                if end > start {
+                    let marked = line_marks.iter().any(|m| m.start <= start && end <= m.end);
+                    pieces.push((kind, start..end, marked));
+                    start = end;
+                }
+            }
+        }
+        for (kind, range, marked) in pieces {
             let format = TextFormat {
                 font_id: font.clone(),
                 color: color(kind, dark),
-                underline,
+                underline: if marked { hint_stroke(dark) } else { underline },
                 ..Default::default()
             };
             for piece in line[range].split_inclusive('\t') {
@@ -385,7 +422,7 @@ mod tests {
             tab_glyph: 24.0,
         };
         let text = "LOOP\tLDA\t#1\n\tNOP";
-        let job = layout_job(text, FontId::monospace(10.0), true, &[], &[], Some(w));
+        let job = layout_job(text, FontId::monospace(10.0), true, &[], &[], &[], Some(w));
         assert_eq!(job.text, text);
         let after = |needle: &str| {
             let start = job.text.find(needle).unwrap();
