@@ -8,7 +8,7 @@
 :author: Pete Willard
 :email: petewillard@gmail.com
 :homepage: http://www.railsimstuff.com
-:revnumber: 0.2.0
+:revnumber: 0.2.1
 :revdate: 2026-12-10
 :revremark: First edition
 :copyright: Copyright © 2026

@@ -24,9 +24,10 @@
 |6800 compatibility (6800compat) |as the toolbar box
 |Output format |as the toolbar box
 |lwasm options... |the options window (<<options-window>>)
-.9+|View |Addresses and bytes beside the source |gutter address and bytes
+.10+|View |Addresses and bytes beside the source |gutter address and bytes
 |Clock cycles beside the source |gutter cycles
 |Highlight the current line |a band behind the line with the cursor
+|Field guides (shaded label column) |shade the label column and mark where instructions start
 |Instruction help under the editor |the help bar
 |New lines start at the instruction column |indent new lines
 |Larger text (kbd:[Ctrl+Plus]) |make the editor text larger

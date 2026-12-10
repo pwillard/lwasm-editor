@@ -4,6 +4,7 @@ Editor front end for the existing `C:\Programs\lwtools\lwasm.exe` (LWTOOLS 4.24,
 
 ## Changes
 
+- 0.2.1: User Guide Menus and Keys table lists View > Field guides (missing since 0.1.5). Documentation only.
 - 0.2.0: branch `tabs-experiment` (0.2.0-alpha.1 to alpha.4) merged into main, accepted by the user. User Guide chapter `docs/chapters/tabs.adoc`, tab keys in the README and the Menus and Keys chapter. Guide screenshots still show the window before tabs (retake with `docs\makeshots.bat`).
 - 0.2.0-alpha.4 (branch `tabs-experiment`): merged main 0.1.5 (field guides, label/case hints, Shift+Enter). Self-test order: memory, labels, then tabs.
 - 0.2.0-alpha.3 (branch `tabs-experiment`): merged main 0.1.4 (missing-operand warning).
