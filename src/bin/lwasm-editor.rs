@@ -105,6 +105,9 @@ msg\tFCN\t/OK/
 \tLDW\t#1
 ";
 
+/// Label checks and Shift+Enter (line 6 is typed by the test).
+const LABEL_SOURCE: &str = "; label test\n\tpragma\t6309\n\tORG\t$3F00\nStart\n\tldq\t#1000\n\tdivq\t#10\n  begin\n\tBRA\tnext\n\tEND\tstart\n";
+
 struct SelfTest {
     app: EditorApp,
     frame: u32,
@@ -118,6 +121,7 @@ struct SelfTest {
     closing_at: Option<u32>,
     long_at: Option<u32>,
     click_at: Option<egui::Pos2>,
+    label_at: Option<u32>,
 }
 
 impl SelfTest {
@@ -540,6 +544,68 @@ impl SelfTest {
                     ),
                 );
                 self.shot(ctx, "13-memory-scroll");
+                self.label_at = Some(f + 4);
+            }
+            f if self.label_at == Some(f) => {
+                self.app.source = LABEL_SOURCE.to_owned();
+                self.app.mark_edited(ctx.input(|i| i.time));
+                self.app.place_cursor(5, 12); // end of "\tldq\t#1000"
+            }
+            f if self.label_at.is_some_and(|l| f == l + 10) => {
+                let key = |pressed| egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::SHIFT,
+                };
+                self.inject = vec![key(true), key(false)];
+            }
+            f if self.label_at.is_some_and(|l| f == l + 16) => {
+                self.check(
+                    self.app.line_text(6).is_empty() && self.app.cursor == (6, 1),
+                    &format!(
+                        "Shift+Enter starts a label line: line 6 {:?}, cursor {:?}",
+                        self.app.line_text(6),
+                        self.app.cursor
+                    ),
+                );
+                self.inject = vec![egui::Event::Text("next".into())];
+            }
+            f if self.label_at.is_some_and(|l| f == l + 22) => {
+                let label = self.app.label_at(6);
+                self.check(
+                    self.app.line_text(6) == "next"
+                        && label
+                            .as_ref()
+                            .is_some_and(|(n, _, uses)| n == "next" && *uses == [9]),
+                    &format!("typed label at column 1: {label:?}"),
+                );
+                use lwasm_editor::lint::Hint;
+                let hints: Vec<(usize, Hint)> = self
+                    .app
+                    .hints()
+                    .iter()
+                    .map(|h| (h.0, h.2.clone()))
+                    .collect();
+                self.check(
+                    hints
+                        == [
+                            (8, Hint::IndentedLabel("begin".into())),
+                            (
+                                10,
+                                Hint::CaseMismatch {
+                                    used: "start".into(),
+                                    defined: "Start".into(),
+                                },
+                            ),
+                        ],
+                    &format!("label hints: {hints:?}"),
+                );
+                self.app.place_cursor(10, 6);
+            }
+            f if self.label_at.is_some_and(|l| f == l + 30) => {
+                self.shot(ctx, "14-label-hints");
                 self.closing_at = Some(f + 6);
             }
             f if self.closing_at == Some(f) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -592,6 +658,7 @@ fn run_self_test() -> eframe::Result {
         closing_at: None,
         long_at: None,
         click_at: None,
+        label_at: None,
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -609,7 +676,7 @@ fn run_self_test() -> eframe::Result {
     let _ = fs::remove_dir_all(&dir);
 
     let mut lines = log.lock().unwrap().clone();
-    if !lines.iter().any(|l| l.contains("Memory click scrolls")) {
+    if !lines.iter().any(|l| l.contains("label hints")) {
         SELF_TEST_OK.store(false, Ordering::SeqCst);
         lines.push("FAIL self-test did not reach the end".into());
     }

@@ -1,3 +1,4 @@
+[[writing]]
 == Writing a Program
 
 === Opening and saving
@@ -28,7 +29,8 @@ loop@   LDA     ,X+             next character
 ----
 
 * A *label* starts in column 1. A line without a label must start with a
-  space or a Tab.
+  space or a Tab. A label may also be indented if it ends with a colon:
+  `  next:`.
 * The *opcode* (instruction or directive) is not case sensitive. Neither are
   register names.
 * The *operand* ends at the first space or Tab. Everything after it is the
@@ -43,9 +45,36 @@ WARNING: Because the operand ends at the first blank, `FCB 1, 2, 3` is
 read as `FCB 1,` followed by a comment. Write `FCB 1,2,3`. Sources written
 for other assemblers often trip over this; see <<other-assemblers>>.
 
-If you type an instruction in column 1, lwasm takes it for a label. The help
-bar then warns you: *LDA is in column 1, so lwasm reads it as a label. Put a
-Tab or space in front of it.*
+==== Telling labels and instructions apart
+
+lwasm decides by position alone, so the editor shows the fields:
+
+* The *label column* (column 1 up to the first Tab stop) is shaded, and a
+  thin line marks where instructions start. Switch this off with
+  menu:View[Field guides].
+* Labels and instructions have different colours.
+* kbd:[Enter] starts the new line at the instruction column. To start a
+  label line instead, press kbd:[Shift+Enter]: the new line starts in
+  column 1.
+
+The editor also underlines three mistakes in orange, anywhere in the file,
+before you assemble. Put the cursor on the line to read the warning in the
+help bar:
+
+[cols="1,2",options="header"]
+|===
+|You wrote |What lwasm does
+|`LDA` in column 1 |Takes it for a label. Put a Tab or space in front.
+|`  begin` (indented, alone on the line, not an instruction or macro)
+|Reports "Bad opcode". If it is a label, start it in column 1 or write
+`begin:`.
+|`END start` when the label is `Start`
+|Reports "Undefined symbol": names are case sensitive. The warning names
+the label you probably meant.
+|===
+
+On a line with a label, the help bar shows the label, its value after
+assembling, and the lines that use it.
 
 === Numbers, characters and local labels
 
@@ -74,7 +103,7 @@ Tab:: inserts a real Tab character. Tab stops are every 8 columns, the
 same as in lwasm's listing, so columns line up in both.
 Enter:: starts the new line at the instruction column of the line above
 (switch this off with menu:View[New lines start at the instruction
-column]).
+column]). kbd:[Shift+Enter] starts it in column 1, for a label.
 Find:: kbd:[Ctrl+F] opens a find bar above the editor. Find is not case
 sensitive. kbd:[F3] finds the next one.
 Go to line:: kbd:[Ctrl+G].

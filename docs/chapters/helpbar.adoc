@@ -40,13 +40,18 @@ a typo.
 
 === Warnings
 
-Two mistakes are shown in red above the help, before you assemble:
+These mistakes are shown above the help, before you assemble:
 
 * An instruction with no operand when it needs one, such as `DIVQ` on its
   own. The warning lists what the operand may be: `DIVQ needs an operand:
   #value, an address or indexed`. lwasm reports this line as "Bad operand".
 * An instruction or directive written in column 1, where lwasm reads it as
-  a label.
+  a label; an indented word that lwasm will read as an instruction; a name
+  that differs from a label only in upper/lower case. These three are also
+  underlined in orange in the editor (see <<writing>>).
+
+On a line with a label, the help bar starts with the label, its value from
+the last assembly and the lines that use it.
 
 NOTE: The opcodes, sizes and cycles in the help bar were measured by
 assembling every instruction in every mode with lwasm itself, so they agree

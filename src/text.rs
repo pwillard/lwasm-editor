@@ -177,9 +177,20 @@ pub fn fields_with(line: &str, no_operand: impl Fn(&str) -> bool) -> Fields {
         f.label = Some(0..end);
         pos = end;
     }
-    let start = skip_ws(line, pos);
+    let mut start = skip_ws(line, pos);
     if start >= line.len() {
         return f;
+    }
+    // lwasm also takes an indented label when it ends with a colon.
+    if f.label.is_none() {
+        let end = token_end(line, start);
+        if end > start + 1 && line[start..end].ends_with(':') {
+            f.label = Some(start..end);
+            start = skip_ws(line, end);
+            if start >= line.len() {
+                return f;
+            }
+        }
     }
     if line[start..].starts_with(';') {
         f.comment = Some(start..line.len());
@@ -235,6 +246,20 @@ pub fn line_char_starts(text: &str) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn indented_label_with_colon() {
+        let line = "  next:\tNOP\t; c";
+        let f = fields(line);
+        assert_eq!(f.label(line), Some("next:"));
+        assert_eq!(f.opcode(line), Some("NOP"));
+        let line = "  next:";
+        let f = fields(line);
+        assert_eq!((f.label(line), f.opcode(line)), (Some("next:"), None));
+        let line = "  start";
+        let f = fields(line);
+        assert_eq!((f.label(line), f.opcode(line)), (None, Some("start")));
+    }
+
     use super::*;
 
     fn parts(line: &str) -> (Option<&str>, Option<&str>, Option<&str>, Option<&str>) {

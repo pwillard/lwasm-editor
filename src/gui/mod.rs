@@ -58,6 +58,9 @@ pub enum Pending {
     Quit,
 }
 
+/// (1-based line, byte range in the line, hint)
+pub type SourceHint = (usize, std::ops::Range<usize>, crate::lint::Hint);
+
 /// Saved between runs (eframe storage).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -77,6 +80,8 @@ pub struct Settings {
     pub show_addresses: bool,
     pub show_cycles: bool,
     pub highlight_line: bool,
+    /// Shade the label column and mark where the instruction field starts.
+    pub field_guides: bool,
     pub show_help: bool,
     pub auto_indent: bool,
     pub font_size: f32,
@@ -102,6 +107,7 @@ impl Default for Settings {
             show_addresses: true,
             show_cycles: true,
             highlight_line: true,
+            field_guides: true,
             show_help: true,
             auto_indent: true,
             font_size: 14.0,
@@ -185,6 +191,8 @@ pub struct EditorApp {
     pub show_addresses: bool,
     pub show_cycles: bool,
     pub highlight_line: bool,
+    /// Shade the label column and mark where the instruction field starts.
+    pub field_guides: bool,
     pub show_help: bool,
     pub auto_indent: bool,
     pub font_size: f32,
@@ -214,6 +222,8 @@ pub struct EditorApp {
     /// area last frame. Self-test only.
     #[doc(hidden)]
     pub jump_mark_visible: Option<bool>,
+    /// Lint hints of the source, keyed by a hash of the text.
+    hints_cache: std::cell::RefCell<Option<(u64, std::rc::Rc<Vec<SourceHint>>)>>,
     pub(crate) last_edit_time: Option<f64>,
     /// Bumped on every change that makes results stale.
     pub(crate) generation: u64,
@@ -267,6 +277,7 @@ impl EditorApp {
             show_addresses: true,
             show_cycles: true,
             highlight_line: true,
+            field_guides: true,
             show_help: true,
             auto_indent: true,
             font_size: 14.0,
@@ -284,6 +295,7 @@ impl EditorApp {
             memory_rows: Vec::new(),
             gutter_rows: None,
             jump_mark_visible: None,
+            hints_cache: Default::default(),
             last_edit_time: None,
             generation: 0,
             job: None,
@@ -321,6 +333,7 @@ impl EditorApp {
         self.show_addresses = s.show_addresses;
         self.show_cycles = s.show_cycles;
         self.highlight_line = s.highlight_line;
+        self.field_guides = s.field_guides;
         self.show_help = s.show_help;
         self.auto_indent = s.auto_indent;
         self.font_size = s.font_size.clamp(8.0, 32.0);
@@ -348,6 +361,7 @@ impl EditorApp {
             show_addresses: self.show_addresses,
             show_cycles: self.show_cycles,
             highlight_line: self.highlight_line,
+            field_guides: self.field_guides,
             show_help: self.show_help,
             auto_indent: self.auto_indent,
             font_size: self.font_size,
@@ -811,6 +825,61 @@ impl EditorApp {
 
     pub fn current_line_info(&self) -> crate::reference::LineInfo {
         crate::reference::line_info(self.line_text(self.cursor.0))
+    }
+
+    /// Label and name checks for the whole source (cached).
+    pub fn hints(&self) -> std::rc::Rc<Vec<SourceHint>> {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.source.hash(&mut hasher);
+        let key = hasher.finish();
+        if let Some((k, hints)) = &*self.hints_cache.borrow()
+            && *k == key
+        {
+            return hints.clone();
+        }
+        let hints = std::rc::Rc::new(crate::lint::source_hints(&self.source));
+        *self.hints_cache.borrow_mut() = Some((key, hints.clone()));
+        hints
+    }
+
+    /// Hints for 1-based `line`.
+    pub fn line_hints(&self, line: usize) -> Vec<crate::lint::Hint> {
+        self.hints()
+            .iter()
+            .filter(|h| h.0 == line)
+            .map(|h| h.2.clone())
+            .collect()
+    }
+
+    /// For a line with a label: (name, value from the last assembly, lines
+    /// that use it).
+    pub fn label_at(&self, line: usize) -> Option<(String, Option<u32>, Vec<usize>)> {
+        let text = self.line_text(line);
+        let f = crate::text::fields(text);
+        let name = crate::lint::label_name(f.label(text)?).to_owned();
+        if name.is_empty() {
+            return None;
+        }
+        let value = (!self.stale)
+            .then(|| {
+                self.symbols
+                    .iter()
+                    .find(|s| s.name == name)
+                    .map(|s| s.value)
+            })
+            .flatten();
+        let uses = crate::lint::uses_of(&self.source, &name);
+        Some((name, value, uses))
+    }
+
+    /// Insert a line break at char `at` (replacing chars `at..end`) with no
+    /// indent: the new line starts in column 1, the label field.
+    pub fn break_to_label_line(&mut self, at: usize, end: usize) -> usize {
+        let byte = |s: &str, c: usize| s.char_indices().nth(c).map_or(s.len(), |(b, _)| b);
+        let (from, to) = (byte(&self.source, at), byte(&self.source, end.max(at)));
+        self.source.replace_range(from..to, "\n");
+        at + 1
     }
 
     /// CPU in force on the cursor line (PRAGMA 6809/6309 lines win over
